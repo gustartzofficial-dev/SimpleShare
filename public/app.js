@@ -61,6 +61,7 @@ const state = {
   pollTimer: null,
   watchdogTimer: null,
   budgetTimer: null,
+  publisher: { tracks: null, sessionId: '', mediaPc: null, mediaWaitSince: 0 },
   tracks: null,
   tracksSessionSub: null,
   pcStateSub: null,
@@ -738,8 +739,19 @@ async function flushRetiredSessions() {
     flushSessionsRunning = false;
   }
 }
+function releasePublisher() {
+  const engine = state.publisher;
+  engine.tracksSessionSub?.unsubscribe();
+  engine.pcStateSub?.unsubscribe();
+  engine.pcSub?.unsubscribe();
+  engine.tracksSessionSub = engine.pcStateSub = engine.pcSub = null;
+  engine.tracks = engine.mediaPc = null;
+  engine.sessionId = '';
+  engine.mediaWaitSince = 0;
+}
 function releaseIdleEngine() {
-  if (P2P.active || state.share || state.watching.size || state.subs.size || !state.tracks) return;
+  if (!state.share) releasePublisher();
+  if (P2P.active || state.watching.size || state.subs.size || !state.tracks) return;
   state.tracksSessionSub?.unsubscribe();
   state.pcStateSub?.unsubscribe();
   state.pcSub?.unsubscribe();
@@ -751,9 +763,10 @@ function releaseIdleEngine() {
   state.mediaPc = null;
   state.mediaWaitSince = 0;
 }
-function initTracks() {
-  if (state.tracks) return state.tracks;
-  state.tracks = new PartyTracks({
+function initTracks(role = 'receive') {
+  const engine = role === 'publish' ? state.publisher : state;
+  if (engine.tracks) return engine.tracks;
+  engine.tracks = new PartyTracks({
     prefix: `${state.apiBase}/partytracks`,
     requestTimeout: 12000,
     onSessionClosed: (sessionId) => {
@@ -766,19 +779,19 @@ function initTracks() {
       'x-participant-token': state.token,
     }),
   });
-  state.tracksSessionSub = state.tracks.session$.subscribe({
+  engine.tracksSessionSub = engine.tracks.session$.subscribe({
     next: ({ sessionId }) => {
-      if (state.sessionId && state.sessionId !== sessionId)
+      if (engine.sessionId && engine.sessionId !== sessionId)
         log(
-          `media session rebuilt (${state.sessionId.slice(0, 8)}… -> ${sessionId.slice(0, 8)}…)`,
+          `${role} media session rebuilt (${engine.sessionId.slice(0, 8)}… -> ${sessionId.slice(0, 8)}…)`,
           'warn',
         );
-      if (state.sessionId !== sessionId && state.share) {
+      if (role === 'publish' && engine.sessionId !== sessionId && state.share) {
         state.share.videoMeta = null;
         state.share.audioMeta = null;
         armPublishTimeout(state.share);
       }
-      state.sessionId = sessionId;
+      engine.sessionId = sessionId;
     },
     error: (err) => {
       log(`media session error: ${err?.message || err}`, 'error');
@@ -787,12 +800,12 @@ function initTracks() {
     },
   });
   try {
-    state.pcSub = state.tracks.peerConnection$?.subscribe?.({
+    engine.pcSub = engine.tracks.peerConnection$?.subscribe?.({
       next: (pc) => {
         if (!pc || pc.__ssProbed) return;
         pc.__ssProbed = true;
-        state.mediaPc = pc;
-        state.mediaWaitSince = 0;
+        engine.mediaPc = pc;
+        engine.mediaWaitSince = 0;
         const servers = (pc.getConfiguration?.() || {}).iceServers || [];
         if (!servers.length) {
           log(
@@ -838,12 +851,12 @@ function initTracks() {
     log(`could not attach media diagnostics: ${err.message}`, 'debug');
   }
 
-  state.pcStateSub = state.tracks.peerConnectionState$.subscribe({
+  engine.pcStateSub = engine.tracks.peerConnectionState$.subscribe({
     next: (s) => {
-      log(`media connection: ${s}`, s === 'failed' ? 'error' : 'info');
+      log(`${role} media connection: ${s}`, s === 'failed' ? 'error' : 'info');
       if (s === 'connected') {
         state.pcFailures = 0;
-        state.mediaWaitSince = 0;
+        engine.mediaWaitSince = 0;
         setStatus(state.share ? 'Sharing' : 'Connected', 'ok');
       } else if (s === 'failed' || s === 'disconnected' || s === 'closed') {
         // PartyTracks owns transport recovery; keep its active push/pull subscriptions.
@@ -852,8 +865,8 @@ function initTracks() {
     },
     error: (err) => log('Media state unavailable: ' + err.message, 'debug'),
   });
-  log('media engine ready');
-  return state.tracks;
+  log(`${role} media engine ready`);
+  return engine.tracks;
 }
 async function resetTracks({ silent = false } = {}) {
   if (P2P.active) return;
@@ -893,8 +906,9 @@ async function resetTracks({ silent = false } = {}) {
     state.pcStateSub = null;
     state.tracks = null;
     state.sessionId = '';
+    releasePublisher();
     if (!share && !watched.length) return;
-    initTracks();
+    if (watched.length) initTracks();
     if (share && state.share === share) await publishShare(share);
     for (const id of watched) {
       const ann = state.streams.get(id);
@@ -954,7 +968,10 @@ async function captureShare() {
   }
   const settings = videoTrack.getSettings();
   const surface = settings.displaySurface || 'unknown';
-  if (surface === 'monitor' && audioTrack) {
+  const scopedDesktopAudio =
+    typeof window.__simpleShareCapture?.audioScope === 'function' &&
+    window.__simpleShareCapture.audioScope(media) === 'application';
+  if (surface === 'monitor' && audioTrack && !scopedDesktopAudio) {
     try {
       media.removeTrack(audioTrack);
       audioTrack.stop();
@@ -986,7 +1003,15 @@ async function captureShare() {
   videoTrack.addEventListener(
     'ended',
     () => {
-      if (state.share) stopShare().catch(() => {});
+      if (state.share?.media !== media) return;
+      log(
+        'The selected screen capture ended; the game may have replaced its fullscreen window.',
+        'warn',
+      );
+      toast(
+        'Screen capture ended. If your game changed fullscreen modes, share its display instead.',
+      );
+      stopShare().catch(() => {});
     },
     { once: true },
   );
@@ -1168,13 +1193,13 @@ function armPublishTimeout(share) {
       'error',
     );
     toast(
-      'Your screen could not connect. Check the room log and TURN configuration, then try again.',
+      'Your screen could not connect within 60 seconds. Open the room log for the actual connection error, then try again.',
     );
     stopShare().catch((error) => log(error.message, 'warn'));
   }, remaining);
 }
 async function publishShare(share) {
-  const tracks = initTracks();
+  const tracks = initTracks('publish');
   const q = QUALITY[share.profile] || QUALITY['720p60'];
   const videoTrack = share.media.getVideoTracks()[0];
   const audioTrack = share.media.getAudioTracks()[0] || null;
@@ -1196,7 +1221,7 @@ async function publishShare(share) {
         if (
           state.share !== share ||
           share.publishAttempts !== attempt ||
-          meta.sessionId !== state.sessionId
+          meta.sessionId !== state.publisher.sessionId
         )
           return;
         share.videoMeta = meta;
@@ -2010,21 +2035,21 @@ async function checkMediaHealth() {
   if (state.leaving || state.budgetBlocked || state.resettingTracks) return;
   if (document.hidden) return;
   const now = Date.now();
-  const pc = state.mediaPc;
-  if (
-    !P2P.active &&
-    pc &&
-    (state.share || state.watching.size) &&
-    pc.connectionState !== 'connected'
-  ) {
-    state.mediaWaitSince ||= now;
-    if (pc.connectionState !== 'closed' && now - state.mediaWaitSince > 45000) {
-      log('Media connection made no progress for 45s — replacing its session', 'warn');
-      state.mediaWaitSince = 0;
-      retireSession(pc);
-      return;
+  if (!P2P.active)
+    for (const [role, engine, active] of [
+      ['receive', state, state.watching.size > 0],
+      ['publish', state.publisher, Boolean(state.share)],
+    ]) {
+      const pc = engine.mediaPc;
+      if (active && pc && pc.connectionState !== 'connected') {
+        engine.mediaWaitSince ||= now;
+        if (pc.connectionState !== 'closed' && now - engine.mediaWaitSince > 45000) {
+          log(role + ' connection made no progress for 45s — replacing only its session', 'warn');
+          engine.mediaWaitSince = 0;
+          retireSession(pc);
+        }
+      } else engine.mediaWaitSince = 0;
     }
-  } else state.mediaWaitSince = 0;
   for (const [streamId, entry] of [...state.subs]) {
     if (!state.watching.has(streamId)) continue;
     const ann = state.streams.get(streamId),

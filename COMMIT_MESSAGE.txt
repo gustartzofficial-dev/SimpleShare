@@ -1,3 +1,5 @@
-fix: reset monthly bandwidth and add private owner controls
+fix: isolate media recovery and improve desktop game sharing
 
-Replace the rolling 31-day usage guard with a configurable monthly UTC cycle. Add a password-protected owner console with confirmed counter reset, billing-day settings, expiring room announcements, revoked server-side sessions and change history. Clip delayed accounting across resets, refresh blocked rooms, serialize meter writes, and enforce limits on legacy media APIs. Update deployment documentation and regression coverage.
+Separate publisher/receiver session recovery and ignore ended events from old captures. Add a floating native source picker, display video with selected-application audio, persistent warnings and local diagnostics.
+
+Frontend 6.2.1 and desktop 0.1.1. Redeploy frontend; no Worker or secret changes.

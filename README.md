@@ -1,5 +1,7 @@
 # SimpleShare
 
+Version 6.2.1 separates publishing and receiving media sessions, so recovering/stopping your own screen does not reset watched streams. The separate Windows desktop 0.1.1 companion adds a smaller source-picker window, display video with selected-application audio, and persistent capture/connection diagnostics. See [desktop/README.md](desktop/README.md). This patch needs a frontend redeploy; the existing Worker and TURN secrets remain unchanged.
+
 A screen, a link, and your people. SimpleShare is a browser room for showing a game, an idea, or whatever is on your screen. Create a room, send the invite, and share. No account, install, chat, or voice call.
 
 Version 6 rebuilds the interface around that original idea: a warm, distinctive landing page, a focused viewing room, and a phone-friendly experience. The frontend and Worker must be updated together.
@@ -26,7 +28,7 @@ The room creator has the same permissions as everyone else. Cloudflare rooms all
 - Screen controls fade away while viewing and return on hover, tap, or keyboard focus. Focus mode keeps one large screen above compact thumbnails; page buttons handle larger rooms without scrolling the viewing stage.
 - Active local capture remains visible when room snapshots temporarily omit its announcement.
 - 720p / 30 fps, 720p / 60 fps, and 1080p / 60 fps preferences, plus motion or detail optimization. Actual capture and playback depend on the browser, source, device, and connection.
-- Optional captured source audio. Whole-display system audio is excluded, including when a browser returns it despite the capture hint. No microphone is requested.
+- Optional captured source audio. Whole-display system audio is excluded, including when a browser returns it despite the capture hint. The desktop adapter may supply separately selected application-scoped audio for a display; its exact stream is verified through the native adapter. No microphone is requested.
 - A second tab/app audio source with independent source levels, mixed locally into one outgoing audio track without changing the shared picture.
 - Individual SFU track closure without renegotiating surviving streams, including ordered partial-close retries.
 - Authenticated room snapshots and media/ICE routes, session ownership checks, bounded payloads and diagnostics, reconnect reservations, and a monthly estimated usage guard.

@@ -1,5 +1,14 @@
 # Release notes
 
+## 6.2.1 / Desktop 0.1.1 — 2026-11-03
+
+- Isolate SFU publishing and receiving sessions, including lifecycle cleanup and watchdog recovery. Stopping or recovering local capture preserves the receiving connection.
+- Replace the desktop room-sized picker with a smaller parented window; guard cancelled and concurrent source selection.
+- Support display video plus explicitly selected application-process audio for exclusive-fullscreen games. Preserve the monitor audio privacy guard for ordinary browser capture.
+- Keep capture pause/resume, source termination and media/ICE diagnostics locally. Persist important warnings; do not label every publish timeout as a TURN configuration failure.
+- Continue video with a warning if native audio initialization fails. No microphone/system-audio fallback.
+- Supply a Windows portable preview and changed-source-only upload. Redeploy frontend 6.2.1; no Worker or secret changes. Zenless itself has not been validated locally.
+
 ## 6.2.0 — 2026-11-01
 
 - Preserve per-stream mute and zero volume across replacement audio tracks, reconnects, recreated tiles and refreshes. Cloud and direct streams now use one attachment path that applies listening choices before autoplay.

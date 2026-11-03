@@ -1,3 +1,9 @@
+# Validation — SimpleShare 6.2.1 / Desktop 0.1.1
+
+Checked on Windows, 2026-11-03. ESLint, 85 Node regressions and production build passed. The selected Chromium/Firefox cases cover media continuity, publisher/receiver isolation, capture replacement, scoped display audio, listening settings and secondary audio. The Firefox loopback media fixture initially failed to establish ICE, then passed in an isolated run. Desktop source and packaged executable passed actual Windows video capture, selected-process sound and unrelated-process exclusion, smaller picker visibility/cancel/reopen, display video with selected-app audio, compact controls and teardown. Packaged 0.1.1 also opened the production homepage with the native adapter. No production room was joined. Zenless has not been tested locally. See desktop/VALIDATION.md.
+
+## Previous release validation
+
 # Validation — SimpleShare 6.2.0
 
 Checked locally on Windows on 2026-11-01 with Node.js 24.19.0.

@@ -1,3 +1,15 @@
+# Desktop 0.1.1 / Web 6.2.1 update
+
+Upload the contents of release/SimpleShare-v6.2.1-desktop-fix-changed-only to your repository root, preserving directory paths. This contains only this update's changed/new source files and generated dist/app.js. No file deletions are required. Commit: fix: isolate media recovery and improve desktop game sharing.
+
+Redeploy the frontend from that commit. No Cloudflare Worker deployment, migration, or TURN/admin secret change is required for this patch. Both publishing/receiving isolation and native scoped display-audio recognition live in the frontend. Existing web clients should refresh; desktop clients should install the new portable ZIP and restart.
+
+Publish desktop/release/v0.1.1/SimpleShare-Desktop-v0.1.1-Windows-x64.zip as the GitHub Release download, with SHA256SUMS.txt. Use tag desktop-v0.1.1, mark it as a pre-release, and paste desktop/RELEASE_NOTES.md as the description. Do not upload the extracted portable binaries or user-data to repository source. The portable app is unsigned.
+
+For Zenless in exclusive fullscreen, choose Displays, the display showing the game, then Zenless under Application sound for this display. This captures the entire selected display's picture and only the selected application's process-tree audio. Zenless has not been tested locally; inspect desktop/VALIDATION.md for actual evidence.
+
+## Previous update instructions (6.2.0)
+
 # Manual GitHub update
 
 Suggested commit title:
