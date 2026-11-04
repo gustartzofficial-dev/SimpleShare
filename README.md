@@ -1,6 +1,6 @@
 # SimpleShare
 
-Version 6.2.1 separates publishing and receiving media sessions, so recovering/stopping your own screen does not reset watched streams. The separate Windows desktop 0.1.1 companion adds a smaller source-picker window, display video with selected-application audio, and persistent capture/connection diagnostics. See [desktop/README.md](desktop/README.md). This patch needs a frontend redeploy; the existing Worker and TURN secrets remain unchanged.
+Version 6.2.2 improves desktop-to-browser playback continuity: audio-only announcements no longer restart video, replacement video prepares before switching, and transient ICE disconnects have a 15-second grace period. Both browser viewers and desktop 0.1.1 use this live frontend. Deploy this frontend update, then refresh browsers and restart desktop clients. No new desktop binary, Worker deployment, or TURN secret changes are required. See UPLOAD.md and VALIDATION.md.
 
 A screen, a link, and your people. SimpleShare is a browser room for showing a game, an idea, or whatever is on your screen. Create a room, send the invite, and share. No account, install, chat, or voice call.
 

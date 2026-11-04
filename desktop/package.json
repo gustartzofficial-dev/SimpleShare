@@ -12,7 +12,8 @@
     "check": "node scripts/check.cjs && npm test",
     "package": "node scripts/package.cjs",
     "test:desktop": "node tests/integration.mjs",
-    "test:live": "node tests/live-smoke.mjs"
+    "test:live": "node tests/live-smoke.mjs",
+    "test:interop": "node tests/run-interop.mjs"
   },
   "dependencies": {
     "koffi": "3.3.6",

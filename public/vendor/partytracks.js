@@ -773,9 +773,9 @@ function makePeerConnectionSessionCombo(options) {
             )
               reconnect(`💥 Peer iceConnectionState is ${peerConnection.iceConnectionState}`);
             else if (peerConnection.iceConnectionState === 'disconnected') {
-              const timeoutSeconds = 7;
+              const timeoutSeconds = 15;
               iceTimeout = window.setTimeout(() => {
-                if (peerConnection.iceConnectionState === 'connected') return;
+                if (peerConnection.iceConnectionState !== 'disconnected') return;
                 reconnect(
                   `💥 Peer iceConnectionState was ${peerConnection.iceConnectionState} for more than ${timeoutSeconds} seconds`,
                 );

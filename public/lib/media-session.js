@@ -1,6 +1,12 @@
 // An uncertain SDP exchange cannot safely be retried on the same SFU session.
-export function retireSession(pc) {
+export function retireSession(pc, reason) {
   if (pc.connectionState === 'closed') return;
+  if (reason)
+    pc.dispatchEvent(
+      new CustomEvent('ss-session-error', {
+        detail: String(reason.message || reason).slice(0, 300),
+      }),
+    );
   pc.close();
   // close() does not dispatch this event in browsers; notify PartyTracks' session owner.
   pc.dispatchEvent(new Event('connectionstatechange'));
@@ -11,7 +17,7 @@ export async function runSessionMutation(pc, mutate) {
       throw new Error('Media session has an unfinished negotiation or is closed');
     return await mutate();
   } catch (error) {
-    if (!(error.sessionSafe && pc.signalingState === 'stable')) retireSession(pc);
+    if (!(error.sessionSafe && pc.signalingState === 'stable')) retireSession(pc, error);
     throw error;
   }
 }

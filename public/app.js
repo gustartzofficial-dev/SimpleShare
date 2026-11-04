@@ -74,6 +74,7 @@ const state = {
   streams: new Map(),
   subs: new Map(),
   joining: new Set(),
+  streamUpdates: new Map(),
   watching: new Set(),
   tiles: new Map(),
   subAttempts: new Map(),
@@ -616,9 +617,17 @@ async function applyRoomMessage(msg) {
   }
 }
 async function reportIceOutcome(pc) {
-  if (!pc || pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') return;
+  if (
+    !pc ||
+    pc.connectionState === 'closed' ||
+    pc.iceConnectionState === 'closed' ||
+    pc.iceConnectionState === 'connected' ||
+    pc.iceConnectionState === 'completed'
+  )
+    return;
   try {
     const stats = await pc.getStats();
+    if (pc.connectionState === 'closed' || pc.iceConnectionState === 'closed') return;
     const local = new Map(),
       remote = new Map(),
       pairs = [];
@@ -631,7 +640,7 @@ async function reportIceOutcome(pc) {
     log(`local candidates gathered: ${mine.join(', ') || 'NONE'}`, 'error');
     if (!mine.includes('srflx') && !mine.includes('relay')) {
       log(
-        'no server-reflexive candidate — STUN got no reply, so UDP is very likely blocked on this network',
+        'No server-reflexive or relay candidate is available in this connection yet. Check gathering and connection state before diagnosing the network.',
         'error',
       );
     }
@@ -806,6 +815,9 @@ function initTracks(role = 'receive') {
         pc.__ssProbed = true;
         engine.mediaPc = pc;
         engine.mediaWaitSince = 0;
+        pc.addEventListener('ss-session-error', (event) =>
+          log(role + ' media negotiation failed: ' + event.detail, 'error'),
+        );
         const servers = (pc.getConfiguration?.() || {}).iceServers || [];
         if (!servers.length) {
           log(
@@ -1163,13 +1175,15 @@ function announceShare(share) {
 }
 async function sendShareAnnouncement(share) {
   if (state.share !== share || !share.videoMeta?.trackName || !share.videoMeta?.sessionId) return;
+  const currentAudio =
+    share.audioMeta?.sessionId === share.videoMeta.sessionId ? share.audioMeta : null;
   const stream = {
     id: share.streamId,
     sessionId: share.videoMeta.sessionId,
     videoTrackName: share.videoMeta.trackName,
-    audioTrackName: share.audioMeta?.trackName || null,
+    audioTrackName: currentAudio?.trackName || null,
     profile: share.profile,
-    audio: Boolean(share.audioMeta),
+    audio: Boolean(currentAudio),
   };
   await apiCall(`/api/rooms/${state.roomId}/stream/upsert`, {
     method: 'POST',
@@ -1243,7 +1257,12 @@ async function publishShare(share) {
     share.subs.push(
       tracks.push(audioSource$).subscribe({
         next: (meta) => {
-          if (state.share !== share || share.publishAttempts !== attempt) return;
+          if (
+            state.share !== share ||
+            share.publishAttempts !== attempt ||
+            meta.sessionId !== state.publisher.sessionId
+          )
+            return;
           share.audioMeta = meta;
           log(`audio published (${meta.trackName})`);
           scheduleAnnounce(share);
@@ -1323,10 +1342,15 @@ const sameTarget = (a, b) =>
   a.videoTrackName === b.videoTrackName &&
   a.audioTrackName === b.audioTrackName;
 async function addStream(ann) {
+  state.streamUpdates.set(ann.id, ann);
   if (state.joining.has(ann.id)) return;
   state.joining.add(ann.id);
   try {
-    await addStreamInner(ann);
+    while (state.streamUpdates.has(ann.id)) {
+      const latest = state.streamUpdates.get(ann.id);
+      state.streamUpdates.delete(ann.id);
+      await addStreamInner(latest);
+    }
   } finally {
     state.joining.delete(ann.id);
   }
@@ -1354,7 +1378,25 @@ async function addStreamInner(ann) {
       renderPeople();
       return;
     }
-    log(`${ann.ownerName} media changed — resubscribing`, 'warn');
+    if (
+      !ann.p2p &&
+      !P2P.active &&
+      existing.target?.sessionId === ann.sessionId &&
+      existing.target?.videoTrackName === ann.videoTrackName
+    ) {
+      updateSubscriptionAudio(ann, existing, state.tiles.get(ann.id));
+      renderPeople();
+      return;
+    }
+    if (!ann.p2p && !P2P.active && ready) {
+      log(
+        ann.ownerName + ' media changed — preparing replacement while keeping the current picture',
+        'warn',
+      );
+      await replaceSubscription(ann);
+      renderPeople();
+      return;
+    }
     await teardownSubscription(ann.id, { keepTile: true });
   }
   if (!ready) {
@@ -1365,7 +1407,82 @@ async function addStreamInner(ann) {
   await subscribe(ann);
   renderPeople();
 }
-async function subscribe(ann) {
+function disposeSubscription(entry) {
+  if (!entry || entry.disposed) return;
+  entry.disposed = true;
+  clearTimeout(entry.stall);
+  entry.cancelPrepare?.();
+  try {
+    entry.audioSub?.unsubscribe();
+  } catch {}
+  for (const sub of entry.subs || []) {
+    try {
+      sub.unsubscribe();
+    } catch {}
+  }
+  disposeSubscription(entry.previous);
+  entry.previous = null;
+}
+async function replaceSubscription(ann) {
+  if (ann.p2p || P2P.active) {
+    await teardownSubscription(ann.id, { keepTile: true });
+    await subscribe(ann);
+    return;
+  }
+  const current = state.subs.get(ann.id);
+  const previous = current?.previous || current;
+  if (current?.previous) {
+    current.previous = null;
+    disposeSubscription(current);
+  }
+  await subscribe(ann, { previous });
+}
+function updateSubscriptionAudio(ann, entry, tile) {
+  if (!tile || entry.disposed) return;
+  entry.target.audioTrackName = ann.audioTrackName;
+  const epoch = (entry.audioEpoch = (entry.audioEpoch || 0) + 1);
+  entry.audioSub?.unsubscribe();
+  entry.audioSub = null;
+  if (!ann.audioTrackName) {
+    entry.audioMedia = null;
+    if (entry.committed) {
+      tile.audio.srcObject = null;
+      tile.audioBtn.classList.add('hidden');
+    }
+    return;
+  }
+  const tracks = initTracks();
+  entry.audioSub = tracks
+    .pull(of({ trackName: ann.audioTrackName, sessionId: ann.sessionId, location: 'remote' }))
+    .subscribe({
+      next: (track) => {
+        if (entry.disposed || entry.audioEpoch !== epoch) return;
+        if (entry.audioMedia?.getAudioTracks()[0] === track) return;
+        entry.audioMedia = new MediaStream([track]);
+        if (entry.committed) receiveSharedAudio(tile, entry.audioMedia);
+        log('receiving shared audio from ' + streamName(ann));
+      },
+      error: (err) => {
+        if (entry.disposed || entry.audioEpoch !== epoch) return;
+        log('audio pull failed for ' + streamName(ann) + ': ' + (err?.message || err), 'warn');
+        if (entry.committed) {
+          tile.audioBtn.classList.remove('hidden');
+          tile.audioBtn.innerHTML = icon('warning-circle');
+        }
+      },
+    });
+}
+function armReceiveTimeout(ann, entry, tile) {
+  clearTimeout(entry.stall);
+  entry.stall = setTimeout(() => {
+    if (entry.disposed || (entry.committed && entry.videoMedia.getVideoTracks().length)) return;
+    entry.needsRetry = true;
+    log('no decoded video from ' + ann.ownerName + ' after 15s', 'error');
+    tile.note.textContent = 'No video yet — retrying…';
+    tile.note.classList.remove('hidden');
+  }, 15000);
+}
+async function subscribe(ann, { previous = null } = {}) {
   if (ann.p2p || P2P.active) return subscribeP2P(ann);
   log(`watching ${ann.ownerName}`);
   const tracks = initTracks();
@@ -1373,6 +1490,9 @@ async function subscribe(ann) {
   const prior = state.subAttempts.get(ann.id) || 0;
   const entry = {
     videoMedia,
+    previous,
+    committed: !previous,
+    disposed: false,
     audioMedia: null,
     subs: [],
     stall: null,
@@ -1387,30 +1507,66 @@ async function subscribe(ann) {
   };
   state.subs.set(ann.id, entry);
   state.subAttempts.set(ann.id, entry.attempt);
-  const tile = showLiveTile(ann, videoMedia);
-  tile.note.textContent = 'Connecting…';
+  const tile = previous ? state.tiles.get(ann.id) : showLiveTile(ann, videoMedia);
+  tile.note.textContent = previous ? 'Reconnecting this stream…' : 'Connecting…';
   tile.note.classList.remove('hidden');
-  entry.stall = setTimeout(() => {
-    if (videoMedia.getVideoTracks().length) return;
-    log(`no video from ${ann.ownerName} after 15s`, 'error');
-    tile.note.textContent = 'No video yet — retrying…';
-  }, 15000);
+  armReceiveTimeout(ann, entry, tile);
   entry.subs.push(
     tracks
       .pull(of({ trackName: ann.videoTrackName, sessionId: ann.sessionId, location: 'remote' }))
       .subscribe({
         next: (track) => {
-          clearTimeout(entry.stall);
-          for (const old of videoMedia.getVideoTracks()) videoMedia.removeTrack(old);
-          videoMedia.addTrack(track);
-          tile.video.srcObject = videoMedia;
-          tile.video.play().catch(() => {});
-          tile.note.classList.add('hidden');
-          tile.lastFrameAt = Date.now();
-          state.subAttempts.delete(ann.id);
-          log(`receiving video from ${ann.ownerName}`);
+          if (entry.disposed) return;
+          if (
+            entry.videoMedia.getVideoTracks()[0] === track &&
+            (entry.committed || entry.cancelPrepare)
+          )
+            return;
+          const incoming = new MediaStream([track]);
+          entry.videoMedia = incoming;
+          entry.committed = false;
+          entry.preparingAt = Date.now();
+          armReceiveTimeout(ann, entry, tile);
+          const commit = () => {
+            if (entry.disposed || entry.videoMedia !== incoming || state.subs.get(ann.id) !== entry)
+              return;
+            clearTimeout(entry.stall);
+            entry.cancelPrepare?.();
+            entry.cancelPrepare = null;
+            entry.committed = true;
+            entry.preparingAt = 0;
+            entry.needsRetry = false;
+            tile.video.srcObject = incoming;
+            tile.video.play().catch(() => {});
+            clearInterval(tile.statsTimer);
+            startTileStats(tile, ann);
+            if (entry.audioMedia) receiveSharedAudio(tile, entry.audioMedia);
+            else if (entry.previous) tile.audio.srcObject = null;
+            tile.note.classList.add('hidden');
+            tile.lastFrameAt = Date.now();
+            state.subAttempts.delete(ann.id);
+            disposeSubscription(entry.previous);
+            entry.previous = null;
+            log('receiving video from ' + ann.ownerName);
+          };
+          if (entry.previous || (tile.video.srcObject && tile.video.readyState >= 2)) {
+            entry.cancelPrepare?.();
+            const probe = document.createElement('video');
+            probe.muted = true;
+            probe.playsInline = true;
+            probe.addEventListener('loadeddata', commit, { once: true });
+            probe.srcObject = incoming;
+            entry.cancelPrepare = () => {
+              probe.removeEventListener('loadeddata', commit);
+              probe.pause();
+              probe.srcObject = null;
+            };
+            probe.play().catch(() => {});
+          } else commit();
         },
         error: (err) => {
+          if (entry.disposed) return;
+          entry.needsRetry = true;
           clearTimeout(entry.stall);
           log(`video pull failed for ${ann.ownerName}: ${err?.message || err}`, 'error');
           tile.note.textContent = `Video failed: ${err?.message || err}`;
@@ -1418,24 +1574,7 @@ async function subscribe(ann) {
         },
       }),
   );
-  if (ann.audioTrackName) {
-    entry.subs.push(
-      tracks
-        .pull(of({ trackName: ann.audioTrackName, sessionId: ann.sessionId, location: 'remote' }))
-        .subscribe({
-          next: (track) => {
-            entry.audioMedia = new MediaStream([track]);
-            receiveSharedAudio(tile, entry.audioMedia);
-            log(`receiving shared audio from ${streamName(ann)}`);
-          },
-          error: (err) => {
-            log(`audio pull failed for ${ann.ownerName}: ${err?.message || err}`, 'warn');
-            tile.audioBtn.classList.remove('hidden');
-            tile.audioBtn.innerHTML = icon('warning-circle');
-          },
-        }),
-    );
-  }
+  updateSubscriptionAudio(ann, entry, tile);
 }
 async function watchStream(streamId) {
   const ann = state.streams.get(streamId);
@@ -1468,12 +1607,7 @@ async function unwatchStream(streamId) {
 async function teardownSubscription(streamId, { keepTile = false } = {}) {
   const entry = state.subs.get(streamId);
   if (entry) {
-    clearTimeout(entry.stall);
-    for (const sub of entry.subs) {
-      try {
-        sub.unsubscribe();
-      } catch {}
-    }
+    disposeSubscription(entry);
     state.subs.delete(streamId);
   }
   const tile = state.tiles.get(streamId);
@@ -1496,6 +1630,7 @@ async function dropStream(streamId, { silent = false, viaOwnerLeaving = false } 
     return;
   }
   state.streams.delete(streamId);
+  state.streamUpdates.delete(streamId);
   state.subAttempts.delete(streamId);
   if (ann && !viaOwnerLeaving && ann.ownerId !== state.participantId) sfxPlay('stream-stop');
   if (state.watching.delete(streamId)) reportWatching();
@@ -2056,16 +2191,21 @@ async function checkMediaHealth() {
       tile = state.tiles.get(streamId);
     if (!ann || !tile || !entry.target?.sessionId) continue;
     if (
-      (tile.lastFrameAt && now - tile.lastFrameAt < 12000) ||
-      (entry.videoMedia
-        ?.getVideoTracks()
-        .some((track) => track.readyState === 'live' && !track.muted) &&
-        tile.video.readyState >= 2)
+      !entry.needsRetry &&
+      !entry.preparingAt &&
+      !entry.previous &&
+      ((tile.lastFrameAt && now - tile.lastFrameAt < 12000) ||
+        (entry.videoMedia
+          ?.getVideoTracks()
+          .some((track) => track.readyState === 'live' && !track.muted) &&
+          tile.video.readyState >= 2))
     ) {
       entry.strikes = 0;
       continue;
     }
-    const reference = tile.lastFrameAt || entry.subscribedAt || 0;
+    const reference =
+      entry.preparingAt ||
+      (entry.previous ? entry.subscribedAt : tile.lastFrameAt || entry.subscribedAt || 0);
     if (!reference || now - reference < 12000) continue;
     entry.strikes = (entry.strikes || 0) + 1;
     if (entry.strikes < 2) continue;
@@ -2089,9 +2229,8 @@ async function checkMediaHealth() {
       `no frames from ${streamName(ann)} — rebuilding subscription (attempt ${entry.attempt + 1})`,
       'warn',
     );
-    await teardownSubscription(streamId, { keepTile: true });
     if (state.watching.has(streamId) && state.streams.has(streamId))
-      await subscribe(state.streams.get(streamId));
+      await replaceSubscription(state.streams.get(streamId));
   }
 }
 function applyBudget(budget) {
@@ -2314,6 +2453,7 @@ async function boot() {
   if (booting) return;
   booting = true;
   const params = new URLSearchParams(location.search);
+  log('SimpleShare frontend 6.2.2 loaded');
   try {
     if (params.get('demo') === '1' && !params.has('room')) {
       previewRoom();

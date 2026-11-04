@@ -1,3 +1,15 @@
+# Validation — SimpleShare 6.2.2
+
+Windows, 2026-11-03. ESLint, 86 Node regressions and production build passed. Browser checks cover late/changing audio without video reload, first-decoded-frame replacement, latest-announcement coalescing, cancellation, stale publisher audio, transient/completed ICE recovery, and suppression of closed-session probes. Existing media/audio/control regressions also ran in Chromium and Firefox. One Firefox fixture teardown hit a browser protocol error during a concurrent native run; its assertions passed, and the final serial interoperability/direct-mode run passed in both browsers.
+
+Real native-to-browser check: Electron Windows capture plus selected-process application audio was sent over local WebRTC to a separate headless Chromium browser. It decoded 77 video frames during a three-second measurement, audio RMS 0.01065, connection remained connected. A separate unselected audio process measured zero. This is a local fixture check, not a prolonged real-world Cloudflare/NAT/game soak test.
+
+The media-specific native run omits Windows pin-state verification. The independent regular native suite's always-on-top assertion did not pass in this environment and remains in that suite; no desktop runtime or portable executable was changed by 6.2.2.
+
+The live production frontend was verified as 6.2.1 before this change. No production room was joined and no deployment was performed. Redeploy the frontend to activate this update.
+
+## Previous release validation
+
 # Validation — SimpleShare 6.2.1 / Desktop 0.1.1
 
 Checked on Windows, 2026-11-03. ESLint, 85 Node regressions and production build passed. The selected Chromium/Firefox cases cover media continuity, publisher/receiver isolation, capture replacement, scoped display audio, listening settings and secondary audio. The Firefox loopback media fixture initially failed to establish ICE, then passed in an isolated run. Desktop source and packaged executable passed actual Windows video capture, selected-process sound and unrelated-process exclusion, smaller picker visibility/cancel/reopen, display video with selected-app audio, compact controls and teardown. Packaged 0.1.1 also opened the production homepage with the native adapter. No production room was joined. Zenless has not been tested locally. See desktop/VALIDATION.md.

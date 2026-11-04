@@ -1,5 +1,16 @@
 # Release notes
 
+## 6.2.2 — 2026-11-03
+
+- Keep the same playing video subscription when desktop audio metadata appears, changes or is removed. Preserve listening preferences.
+- Prepare replacement video until its first decoded frame while retaining the previous picture. Cancel obsolete preparations and late callbacks when closing a stream; keep retry/resource limits.
+- Coalesce rapid stream announcements to their latest state and ignore duplicate received-track notifications.
+- Announce publisher audio only when it belongs to the current video session.
+- Allow 15 seconds for transient ICE disconnections to recover; failed/closed connections still recover immediately. Completed ICE recovery cancels the retry timer.
+- Record negotiation failure reasons before retiring a session. Ignore closed-session ICE probes and identify frontend 6.2.2 in the room log.
+- Add real Electron native capture/application audio to a separate browser over local WebRTC, alongside browser playback/handoff regressions.
+- Frontend-only runtime update, compatible with desktop 0.1.1. No Worker or secret changes. Desktop source changes are test tooling only.
+
 ## 6.2.1 / Desktop 0.1.1 — 2026-11-03
 
 - Isolate SFU publishing and receiving sessions, including lifecycle cleanup and watchdog recovery. Stopping or recovering local capture preserves the receiving connection.

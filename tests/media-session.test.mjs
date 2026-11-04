@@ -190,3 +190,18 @@ test('a newly allocated track on a reused mid can be closed again', async () => 
   assert.equal(calls, 2);
   assert.equal(pc.connectionState, 'connected');
 });
+
+test('session retirement exposes negotiation failure before closing for recovery', async () => {
+  const pc = connection();
+  const observed = [];
+  pc.addEventListener('ss-session-error', (event) =>
+    observed.push({ message: event.detail, state: pc.connectionState }),
+  );
+  await assert.rejects(
+    runSessionMutation(pc, async () => {
+      throw Error('Rejected codec negotiation');
+    }),
+  );
+  assert.deepEqual(observed, [{ message: 'Rejected codec negotiation', state: 'connected' }]);
+  assert.equal(pc.connectionState, 'closed');
+});

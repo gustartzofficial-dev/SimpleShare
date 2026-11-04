@@ -70,6 +70,20 @@ The desktop media adapter uses a narrow, documented DOM/API contract with the cu
 
 See `VALIDATION.md` for the actual checks and `THIRD_PARTY_NOTICES.md` for dependency licenses. Original SimpleShare code/assets and new desktop source follow the included CC0 license; third-party components retain their own licenses.
 
+## Web 6.2.2 compatibility update
+
+Desktop 0.1.1 uses this update automatically after the live frontend is deployed; restart the desktop app. No replacement executable is required. Browser viewers also need to refresh. Audio metadata updates preserve video; replacement video prepares before switching, and listening settings survive handoffs.
+
+The source adds an optional local interoperability check:
+
+```powershell
+$env:PLAYWRIGHT_BROWSERS_PATH = "E:\SimpleShare-Major Update\.local\browsers"
+npx playwright install chromium
+npm run test:interop
+```
+
+Run those commands from the desktop folder. This captures the approved local test window and application audio, then sends it over local WebRTC to a separate headless Chromium browser. It does not publish a production room. Interop mode focuses on media and omits the independent Windows always-on-top assertion; the regular test:desktop suite retains it.
+
 ## Diagnostics and fullscreen failures
 
 Desktop preferences → **Open connection diagnostics** opens the local user-data/diagnostics.json report. It retains up to 200 recent startup, source selection, capture pause/resume/end and media/ICE log events. URLs and credential-like fields are redacted; it does not record video/audio frames, SDP or TURN credentials. Messages can still include display names and media-session identifiers. Review before sharing. Important room/TURN/capture messages remain visible in the sidebar until dismissed. A publication timeout is no longer presented as proof of a TURN configuration failure.
