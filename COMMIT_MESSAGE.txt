@@ -1,5 +1,0 @@
-fix: isolate media recovery and improve desktop game sharing
-
-Separate publisher/receiver session recovery and ignore ended events from old captures. Add a floating native source picker, display video with selected-application audio, persistent warnings and local diagnostics.
-
-Frontend 6.2.1 and desktop 0.1.1. Redeploy frontend; no Worker or secret changes.
