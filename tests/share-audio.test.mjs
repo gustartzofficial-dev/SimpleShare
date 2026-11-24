@@ -140,3 +140,26 @@ test('ending extra audio and late capture disposal do not end the outgoing mix',
   assert.throws(() => mix.setExtra(late), /live audio/);
   assert.ok(late.getTracks().every((t) => t.readyState === 'ended'));
 });
+test('muting outgoing audio keeps the track and restores the chosen levels', () => {
+  const mix = mixer(new Track('audio'));
+  const output = mix.track;
+  mix.setLevels(0.4, 0.3);
+  mix.setMuted(true);
+  assert.equal(mix.muted, true);
+  assert.deepEqual(
+    Context.instances.at(-1).gains.map((n) => n.gain.value),
+    [0, 0],
+  );
+  mix.setLevels(0.9, 0.2);
+  assert.deepEqual(
+    Context.instances.at(-1).gains.map((n) => n.gain.value),
+    [0, 0],
+  );
+  mix.setMuted(false);
+  assert.deepEqual(
+    Context.instances.at(-1).gains.map((n) => n.gain.value),
+    [0.9, 0.2],
+  );
+  assert.equal(mix.track, output);
+  mix.dispose();
+});

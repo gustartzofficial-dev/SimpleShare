@@ -1,3 +1,15 @@
+# Validation — SimpleShare 6.3.0
+
+Linux container, 2026-11-23, Node.js 22. ESLint, the reference checker, 102 Node regressions (Worker, media, audio, i18n, saved rooms, name hygiene) and the production build passed.
+
+Browser checks ran in Chrome (system Chrome through Playwright) for the desktop project and Chrome mobile emulation for the phone project: 77 of 80 passed. The same 3 cases fail identically on the unmodified 6.2.2 source in this environment (two WebKit-only phone expectations run here under Chrome emulation, and one multi-session SFU media fixture), so they are environmental, not regressions. Firefox and WebKit were not available here.
+
+New browser coverage: a direct room carrying one person’s screen and camera to another browser at the same time, decoding both pictures (640×360 screen, 320×240 camera), then stopping only the camera while the screen keeps playing; camera announcements use the owner-derived camera id; the Audio switch as preference and as live mute; automatic language from the browser, manual switching and persistence; saving, listing, renaming and removing rooms (with HTML-like names rendered as text); the Windows card only on the Windows landing page and never in rooms or the desktop app; and no Content-Security-Policy violations on the home page or the room preview.
+
+Not verified here: a deployed Cloudflare SFU (no credentials in this environment), real cameras, Firefox/Safari, or physical phones. Deploy the Worker before the frontend.
+
+## Previous release validation
+
 # Validation — SimpleShare 6.2.2
 
 Windows, 2026-11-03. ESLint, 86 Node regressions and production build passed. Browser checks cover late/changing audio without video reload, first-decoded-frame replacement, latest-announcement coalescing, cancellation, stale publisher audio, transient/completed ICE recovery, and suppression of closed-session probes. Existing media/audio/control regressions also ran in Chromium and Firefox. One Firefox fixture teardown hit a browser protocol error during a concurrent native run; its assertions passed, and the final serial interoperability/direct-mode run passed in both browsers.

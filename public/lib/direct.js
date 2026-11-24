@@ -21,6 +21,12 @@ export function createDirectTransport({
   startTileStats,
   receiveSharedAudio,
   reconcileSnapshot,
+  t = (key) => key,
+  cleanName = (value) =>
+    String(value || '')
+      .trim()
+      .slice(0, 28),
+  PEER_ID_RE = /^[A-Za-z0-9-]{8,80}$/,
 }) {
   const P2P_ICE = [
     { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] },
@@ -50,11 +56,11 @@ export function createDirectTransport({
     key: null,
     topic: '',
     brokerIndex: 0,
-    peers: new Map(), // participantId -> { id, name, stream, firstSeen, at }
+    peers: new Map(), // participantId -> { id, name, stream, camera, firstSeen, at }
     joinedAt: 0,
     signature: '',
-    out: new Map(),
-    in: new Map(),
+    out: new Map(), // `${peerId}|${kind}` -> outbound connection for one of our streams
+    in: new Map(), // `${ownerId}|${kind}` -> inbound connection for one watched stream
     helloTimer: null,
     reapTimer: null,
     iceOut: new Map(),
@@ -72,11 +78,16 @@ export function createDirectTransport({
     channel.onclose = () => log(`link to ${p2pPeerName(peerId)} closed`, 'debug');
     return channel;
   }
+  const KINDS = ['screen', 'camera'];
+  const kindOf = (value) => (value === 'camera' ? 'camera' : 'screen');
+  const linkKey = (peerId, kind) => peerId + '|' + kindOf(kind);
+  const entriesFor = (peerId) =>
+    KINDS.flatMap((kind) =>
+      [P2P.out.get(linkKey(peerId, kind)), P2P.in.get(linkKey(peerId, kind))].filter(Boolean),
+    );
+  const localShare = (kind) => (kindOf(kind) === 'camera' ? state.camera : state.share);
   function p2pChannel(peerId) {
-    const out = P2P.out.get(peerId)?.dc,
-      inb = P2P.in.get(peerId)?.dc;
-    if (out?.readyState === 'open') return out;
-    if (inb?.readyState === 'open') return inb;
+    for (const entry of entriesFor(peerId)) if (entry.dc?.readyState === 'open') return entry.dc;
     return null;
   }
   const p2pLinked = (peerId) => Boolean(p2pChannel(peerId));
@@ -97,7 +108,8 @@ export function createDirectTransport({
   }
 
   function p2pKeepalive() {
-    for (const peerId of new Set([...P2P.out.keys(), ...P2P.in.keys()])) {
+    const peers = new Set([...P2P.out.values(), ...P2P.in.values()].map((entry) => entry.peer));
+    for (const peerId of peers) {
       const channel = p2pChannel(peerId);
       if (!channel) continue;
       try {
@@ -120,24 +132,33 @@ export function createDirectTransport({
       if (batch.length) p2pSend(target, { k: 'ice', connectionId, cands: batch });
     }, P2P_ICE_FLUSH_MS);
   }
-  function p2pCloseOut(peerId) {
-    const entry = P2P.out.get(peerId);
+  function p2pCloseOut(peerId, kind = 'screen') {
+    const key = linkKey(peerId, kind);
+    const entry = P2P.out.get(key);
     if (!entry) return;
     try {
       entry.pc.close();
     } catch {}
-    P2P.out.delete(peerId);
+    P2P.out.delete(key);
   }
-  function p2pCloseIn(ownerId) {
-    const entry = P2P.in.get(ownerId);
+  function p2pCloseIn(ownerId, kind = 'screen') {
+    const key = linkKey(ownerId, kind);
+    const entry = P2P.in.get(key);
     if (!entry) return;
     try {
       entry.pc.close();
     } catch {}
-    P2P.in.delete(ownerId);
+    P2P.in.delete(key);
   }
-  function p2pCloseAllOutbound() {
-    for (const peerId of [...P2P.out.keys()]) p2pCloseOut(peerId);
+  function p2pClosePeer(peerId) {
+    for (const kind of KINDS) {
+      p2pCloseOut(peerId, kind);
+      p2pCloseIn(peerId, kind);
+    }
+  }
+  function p2pCloseAllOutbound(kind = null) {
+    for (const entry of [...P2P.out.values()])
+      if (!kind || entry.kind === kindOf(kind)) p2pCloseOut(entry.peer, entry.kind);
   }
 
   const mqLen = (n) => {
@@ -332,18 +353,32 @@ export function createDirectTransport({
             audio: state.share.media.getAudioTracks().length > 0,
           }
         : null,
+      camera: state.camera ? { id: state.camera.streamId, profile: state.camera.profile } : null,
     });
+  }
+  // Peer announcements are untrusted: derive identifiers locally and keep only known values.
+  function safeStream(value, kind) {
+    if (!value || typeof value !== 'object') return null;
+    return {
+      profile: Object.hasOwn(QUALITY, value.profile) ? value.profile : '720p30',
+      audio: kind === 'screen' && value.audio === true,
+    };
   }
 
   async function p2pOnRoomMessage(msg) {
+    if (typeof msg.id !== 'string' || !PEER_ID_RE.test(msg.id)) return;
     if (msg.k === 'hello') {
       if (msg.id === state.participantId) return;
       const known = P2P.peers.get(msg.id);
-      if (known?.stream && !msg.stream) p2pCloseIn(msg.id);
+      const stream = safeStream(msg.stream, 'screen');
+      const camera = safeStream(msg.camera, 'camera');
+      if (known?.stream && !stream) p2pCloseIn(msg.id, 'screen');
+      if (known?.camera && !camera) p2pCloseIn(msg.id, 'camera');
       P2P.peers.set(msg.id, {
         id: msg.id,
         name: safeP2PName(msg.name),
-        stream: msg.stream || null,
+        stream,
+        camera,
         firstSeen: known?.firstSeen || Date.now(),
         at: Date.now(),
       });
@@ -354,16 +389,11 @@ export function createDirectTransport({
         );
     } else if (msg.k === 'gone') {
       P2P.peers.delete(msg.id);
-      p2pCloseOut(msg.id);
-      p2pCloseIn(msg.id);
+      p2pClosePeer(msg.id);
       p2pRebuild();
     }
   }
-  const safeP2PName = (v) =>
-    String(v || '')
-      .trim()
-      .replace(/\s+/g, ' ')
-      .slice(0, 28) || 'Guest';
+  const safeP2PName = (v) => cleanName(v) || t('common.guest');
 
   function p2pReap() {
     if (!P2P.mq) return;
@@ -377,22 +407,23 @@ export function createDirectTransport({
         continue;
       }
       P2P.peers.delete(id);
-      p2pCloseOut(id);
-      p2pCloseIn(id);
+      p2pClosePeer(id);
       changed = true;
     }
     if (changed) p2pRebuild();
   }
-  function p2pStreamAnnouncement(ownerId, ownerName, stream) {
+  function p2pStreamAnnouncement(ownerId, ownerName, stream, kind = 'screen') {
+    const camera = kindOf(kind) === 'camera';
     return {
-      id: stream.id || `${ownerId}-share`,
+      id: `${ownerId}-${camera ? 'camera' : 'share'}`,
+      kind: camera ? 'camera' : 'screen',
       ownerId,
       ownerName,
       profile: stream.profile,
-      audio: Boolean(stream.audio),
-      sessionId: `p2p:${ownerId}`,
+      audio: !camera && Boolean(stream.audio),
+      sessionId: camera ? `p2p:${ownerId}:camera` : `p2p:${ownerId}`,
       videoTrackName: 'p2p-video',
-      audioTrackName: stream.audio ? 'p2p-audio' : null,
+      audioTrackName: !camera && stream.audio ? 'p2p-audio' : null,
       mode: 'p2p',
       p2p: true,
     };
@@ -411,29 +442,43 @@ export function createDirectTransport({
     const streams = [];
     for (const peer of P2P.peers.values()) {
       if (peer.stream) streams.push(p2pStreamAnnouncement(peer.id, peer.name, peer.stream));
+      if (peer.camera)
+        streams.push(p2pStreamAnnouncement(peer.id, peer.name, peer.camera, 'camera'));
     }
-    for (const [ownerId, conn] of P2P.in) {
-      if (streams.some((st) => st.ownerId === ownerId)) continue;
+    for (const conn of P2P.in.values()) {
+      if (streams.some((st) => st.ownerId === conn.peer && st.kind === conn.kind)) continue;
       if (!conn.pc || conn.pc.connectionState === 'closed' || conn.pc.connectionState === 'failed')
         continue;
-      const peer = P2P.peers.get(ownerId);
+      const peer = P2P.peers.get(conn.peer);
       streams.push(
         p2pStreamAnnouncement(
-          ownerId,
+          conn.peer,
           peer?.name || 'peer',
-          peer?.stream || { profile: '720p60', audio: false },
+          (conn.kind === 'camera' ? peer?.camera : peer?.stream) || {
+            profile: conn.kind === 'camera' ? '720p30' : '720p60',
+            audio: false,
+          },
+          conn.kind,
         ),
       );
     }
     if (state.share) {
       streams.push(
         p2pStreamAnnouncement(state.participantId, state.name, {
-          id: state.share.streamId,
           profile: state.share.profile,
           audio: state.share.media.getAudioTracks().length > 0,
         }),
       );
     }
+    if (state.camera)
+      streams.push(
+        p2pStreamAnnouncement(
+          state.participantId,
+          state.name,
+          { profile: state.camera.profile, audio: false },
+          'camera',
+        ),
+      );
     const signature = JSON.stringify([participants.map((p) => [p.id, p.name]), streams]);
     if (signature === P2P.signature) return;
     P2P.signature = signature;
@@ -441,15 +486,20 @@ export function createDirectTransport({
       log(`p2p reconcile: ${err.message}`, 'warn'),
     );
   }
-  async function p2pOfferTo(peerId) {
-    if (!state.share || peerId === state.participantId) return;
-    p2pCloseOut(peerId);
+  async function p2pOfferTo(peerId, kind = 'screen') {
+    kind = kindOf(kind);
+    const share = localShare(kind);
+    if (!share || peerId === state.participantId) return;
+    p2pCloseOut(peerId, kind);
     const pc = new RTCPeerConnection({ iceServers: P2P_ICE });
-    const entry = { pc, queue: [], connectionId: randomId(12) };
-    P2P.out.set(peerId, entry);
+    const entry = { pc, queue: [], connectionId: randomId(12), peer: peerId, kind };
+    P2P.out.set(linkKey(peerId, kind), entry);
     entry.dc = p2pWireChannel(peerId, pc.createDataChannel('ss-presence', { ordered: true }));
-    for (const track of state.share.media.getTracks()) pc.addTrack(track, state.share.media);
-    const q = QUALITY[state.share.profile] || QUALITY['720p60'];
+    for (const track of share.media.getTracks()) pc.addTrack(track, share.media);
+    const q =
+      kind === 'camera'
+        ? { bitrate: 1_500_000, fps: 30 }
+        : QUALITY[share.profile] || QUALITY['720p60'];
     for (const sender of pc.getSenders()) {
       if (sender.track?.kind !== 'video') continue;
       try {
@@ -492,34 +542,43 @@ export function createDirectTransport({
       }
       if (pc.connectionState === 'failed') {
         log(`direct route to ${p2pPeerName(peerId)} failed — no usable ICE path`, 'error');
-        p2pCloseOut(peerId);
+        p2pCloseOut(peerId, kind);
       }
     };
-    log(`building offer for ${p2pPeerName(peerId)} (${pc.getSenders().length} tracks)`);
+    log(`building ${kind} offer for ${p2pPeerName(peerId)} (${pc.getSenders().length} tracks)`);
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    await p2pSend(peerId, { k: 'offer', connectionId: entry.connectionId, sdp: offer.sdp });
+    await p2pSend(peerId, {
+      k: 'offer',
+      s: kind,
+      connectionId: entry.connectionId,
+      sdp: offer.sdp,
+    });
     log(`offer sent to ${p2pPeerName(peerId)}`);
   }
 
-  async function p2pAcceptOffer(ownerId, sdp, connectionId) {
-    const ann = [...state.streams.values()].find((a) => a.ownerId === ownerId);
+  async function p2pAcceptOffer(ownerId, sdp, connectionId, kind = 'screen') {
+    kind = kindOf(kind);
+    if (typeof sdp !== 'string' || typeof connectionId !== 'string' || sdp.length > 200_000) return;
+    const ann = [...state.streams.values()].find(
+      (a) => a.ownerId === ownerId && kindOf(a.kind) === kind,
+    );
     const entry = ann ? state.subs.get(ann.id) : null;
     if (!ann) {
-      log(`offer from ${p2pPeerName(ownerId)} but no stream announced by them`, 'warn');
+      log(`offer from ${p2pPeerName(ownerId)} but no ${kind} announced by them`, 'warn');
       return;
     }
     if (!entry) {
       log(`offer from ${ann.ownerName} but we are not watching that stream`, 'warn');
       return;
     }
-    p2pCloseIn(ownerId);
+    p2pCloseIn(ownerId, kind);
     const pc = new RTCPeerConnection({ iceServers: P2P_ICE });
     const key = ownerId + ':' + connectionId;
     const early = P2P.earlyIce.get(key);
     P2P.earlyIce.delete(key);
-    const conn = { pc, connectionId, queue: early?.candidates || [] };
-    P2P.in.set(ownerId, conn);
+    const conn = { pc, connectionId, queue: early?.candidates || [], peer: ownerId, kind };
+    P2P.in.set(linkKey(ownerId, kind), conn);
     const tile = state.tiles.get(ann.id);
     pc.ondatachannel = (e) => {
       conn.dc = p2pWireChannel(ownerId, e.channel);
@@ -558,7 +617,7 @@ export function createDirectTransport({
         log(`direct connection to ${ann.ownerName} established`);
       if (pc.connectionState !== 'failed' || !tile) return;
       log(`direct route from ${ann.ownerName} failed`, 'error');
-      tile.note.textContent = 'No direct route to this peer.';
+      tile.note.textContent = t('tile.noDirectRoute');
       tile.note.classList.remove('hidden');
     };
     await pc.setRemoteDescription({ type: 'offer', sdp });
@@ -570,7 +629,12 @@ export function createDirectTransport({
     }
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    await p2pSend(ownerId, { k: 'answer', connectionId: conn.connectionId, sdp: answer.sdp });
+    await p2pSend(ownerId, {
+      k: 'answer',
+      s: kind,
+      connectionId: conn.connectionId,
+      sdp: answer.sdp,
+    });
     log(`answer sent to ${ann.ownerName}`);
   }
 
@@ -581,29 +645,31 @@ export function createDirectTransport({
     } catch {
       return;
     }
-    if (sig.k !== 'ice') log(`<- got ${sig.k} from ${p2pPeerName(from)}`, 'debug');
+    if (!sig || typeof sig !== 'object' || !PEER_ID_RE.test(String(from))) return;
+    const kind = kindOf(sig.s);
+    if (sig.k !== 'ice') log(`<- got ${sig.k} (${kind}) from ${p2pPeerName(from)}`, 'debug');
     if (sig.k === 'want') {
-      if (!state.share) {
-        log(`${p2pPeerName(from)} asked to watch, but we are not sharing`, 'warn');
+      if (!localShare(kind)) {
+        log(`${p2pPeerName(from)} asked to watch, but our ${kind} is not shared`, 'warn');
         return;
       }
       try {
-        await p2pOfferTo(from);
+        await p2pOfferTo(from, kind);
       } catch (err) {
         log(`could not offer to ${p2pPeerName(from)}: ${err.message}`, 'error');
       }
       return;
     }
     if (sig.k === 'bye') {
-      p2pCloseOut(from);
+      p2pCloseOut(from, kind);
       return;
     }
     if (sig.k === 'offer') {
-      await p2pAcceptOffer(from, sig.sdp, sig.connectionId);
+      await p2pAcceptOffer(from, sig.sdp, sig.connectionId, kind);
       return;
     }
     if (sig.k === 'answer') {
-      const out = P2P.out.get(from);
+      const out = P2P.out.get(linkKey(from, kind));
       if (!out) {
         log(`answer from ${p2pPeerName(from)} with no matching connection`, 'warn');
         return;
@@ -622,13 +688,16 @@ export function createDirectTransport({
       return;
     }
     if (sig.k === 'ice') {
-      const candidates = [P2P.out.get(from), P2P.in.get(from)].filter(Boolean);
+      const candidates = entriesFor(from);
       const conn = sig.connectionId
         ? candidates.find((c) => c.connectionId === sig.connectionId)
         : candidates.length === 1
           ? candidates[0]
           : null;
-      const cands = sig.cands || (sig.cand ? [sig.cand] : []);
+      const cands = (Array.isArray(sig.cands) ? sig.cands : sig.cand ? [sig.cand] : []).slice(
+        0,
+        64,
+      );
       if (!conn) {
         if (!sig.connectionId) return;
         const now = Date.now();
@@ -653,7 +722,8 @@ export function createDirectTransport({
     }
   }
   async function subscribeP2P(ann) {
-    log(`watching ${ann.ownerName} (direct)`);
+    const kind = kindOf(ann.kind);
+    log(`watching ${ann.ownerName} ${kind} (direct)`);
     const videoMedia = new MediaStream();
     const entry = {
       videoMedia,
@@ -663,15 +733,15 @@ export function createDirectTransport({
       subscribedAt: Date.now(),
       attempt: (state.subAttempts.get(ann.id) || 0) + 1,
       target: {
-        sessionId: `p2p:${ann.ownerId}`,
+        sessionId: ann.sessionId || `p2p:${ann.ownerId}`,
         videoTrackName: 'p2p-video',
         audioTrackName: ann.audio ? 'p2p-audio' : null,
       },
       subs: [
         {
           unsubscribe: () => {
-            p2pSend(ann.ownerId, { k: 'bye' });
-            p2pCloseIn(ann.ownerId);
+            p2pSend(ann.ownerId, { k: 'bye', s: kind });
+            p2pCloseIn(ann.ownerId, kind);
           },
         },
       ],
@@ -679,22 +749,24 @@ export function createDirectTransport({
     state.subs.set(ann.id, entry);
     state.subAttempts.set(ann.id, entry.attempt);
     const tile = showLiveTile(ann, videoMedia);
-    tile.note.textContent = 'Connecting directly…';
+    tile.note.textContent = t('tile.connectingDirect');
     tile.note.classList.remove('hidden');
     entry.stall = setTimeout(() => {
       if (entry.videoMedia.getVideoTracks().length) return;
       log(`no direct route to ${ann.ownerName} after 20s`, 'error');
-      tile.note.textContent = 'No direct route — this network may need a relay.';
+      tile.note.textContent = t('tile.needsRelay');
     }, 20000);
-    await p2pSend(ann.ownerId, { k: 'want' });
+    await p2pSend(ann.ownerId, { k: 'want', s: kind });
   }
 
   async function p2pAnnounceShare(share) {
+    const kind = kindOf(share?.kind);
     await p2pHello();
     p2pRebuild();
-    log('announced to room (peer-to-peer)');
-    setStatus('Sharing · P2P', 'ok');
-    for (const id of P2P.peers.keys()) if (P2P.out.has(id)) await p2pOfferTo(id);
+    log(`announced ${kind} to room (peer-to-peer)`);
+    setStatus('status.sharingP2P', 'ok');
+    for (const entry of [...P2P.out.values()])
+      if (entry.kind === kind) await p2pOfferTo(entry.peer, kind);
   }
 
   async function p2pConnectBroker() {
@@ -745,7 +817,7 @@ export function createDirectTransport({
       q.timer = null;
       q.cands.length = 0;
     }
-    setStatus('Reconnecting · P2P', 'warn');
+    setStatus('status.reconnectingP2P', 'warn');
     P2P.mq = null;
     P2P.brokerIndex += 1;
     setTimeout(
@@ -753,12 +825,15 @@ export function createDirectTransport({
         if (!P2P.active || state.leaving) return;
         p2pConnectBroker()
           .then(() => {
-            setStatus(state.share ? 'Sharing · P2P' : 'Connected · P2P', 'ok');
+            setStatus(
+              state.share || state.camera ? 'status.sharingP2P' : 'status.connectedP2P',
+              'ok',
+            );
             return p2pHello();
           })
           .catch((err) => {
             log(`rendezvous unreachable: ${err.message}`, 'error');
-            setStatus('P2P offline', 'bad');
+            setStatus('status.p2pOffline', 'bad');
             p2pBrokerLost();
           });
       },
@@ -789,7 +864,7 @@ export function createDirectTransport({
     state.budgetBlocked = false;
     $('budgetBanner').classList.add('hidden');
     updateCaptureAvailability();
-    $('budget').textContent = 'Direct room · No SFU usage';
+    $('budget').textContent = t('budget.direct');
     $('budget').className = 'budget';
     state.participantId = state.participantId || crypto.randomUUID();
     state.token = 'p2p';
@@ -799,9 +874,9 @@ export function createDirectTransport({
     await p2pConnectBroker();
 
     updateCaptureAvailability();
-    setStatus('Connected · P2P', 'ok');
+    setStatus('status.connectedP2P', 'ok');
     log(`joined over peer-to-peer as ${state.name}`);
-    toast('Direct room connected. Invite everyone with this room’s direct link.');
+    toast(t('toast.directConnected'));
 
     await p2pHello();
     p2pRebuild();
@@ -820,7 +895,7 @@ export function createDirectTransport({
     P2P.iceOut.clear();
     P2P.earlyIce.clear();
     p2pCloseAllOutbound();
-    for (const id of [...P2P.in.keys()]) p2pCloseIn(id);
+    for (const entry of [...P2P.in.values()]) p2pCloseIn(entry.peer, entry.kind);
     try {
       p2pPublish(p2pRoomTopic(), { k: 'gone', id: state.participantId });
     } catch {}

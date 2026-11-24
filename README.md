@@ -1,6 +1,6 @@
 # SimpleShare
 
-Version 6.2.2 improves desktop-to-browser playback continuity: audio-only announcements no longer restart video, replacement video prepares before switching, and transient ICE disconnects have a 15-second grace period. Both browser viewers and desktop 0.1.1 use this live frontend. Deploy this frontend update, then refresh browsers and restart desktop clients. No new desktop binary, Worker deployment, or TURN secret changes are required. See UPLOAD.md and VALIDATION.md.
+Version 6.3.0 adds camera sharing, an Audio switch in the room bar, saved and named rooms (kept on your device), English / Português (Brasil) / Español with automatic detection, a one-time Windows app card on the home page, and a security hardening pass across the Worker and the website. Deploy the Worker first, then the frontend. See UPLOAD.md and VALIDATION.md.
 
 A screen, a link, and your people. SimpleShare is a browser room for showing a game, an idea, or whatever is on your screen. Create a room, send the invite, and share. No account, install, chat, or voice call.
 
@@ -10,11 +10,15 @@ Version 6 rebuilds the interface around that original idea: a warm, distinctive 
 
 1. Choose **Create a room** and copy its invite.
 2. Send the link to your people. Anyone with the link can join.
-3. On a supported desktop browser, choose **Share screen** and select a tab, window, or display.
-4. Viewers choose **Watch** on a shared screen. Up to three remote screens can be watched at once.
-5. Use **Stop sharing** to release capture immediately. **Leave room** removes your membership.
+3. On a supported desktop browser, choose **Share screen** and select a tab, window, or display. The **Audio** switch beside it decides whether source audio is included, and mutes your outgoing audio while you share.
+4. Choose **Camera** to share your webcam as its own picture, with or without a screen. No microphone is used.
+5. Viewers choose **Watch** on a shared screen or camera. Up to three remote screens and four cameras can be watched at once.
+6. Use **Stop sharing** to release capture immediately. **Leave room** removes your membership.
+7. Select the bookmark beside the room title to save and name the room. Saved rooms are listed under **Your rooms** on the home page of the same browser.
 
-The room creator has the same permissions as everyone else. Cloudflare rooms allow up to 10 participants, including temporarily reserved reconnecting members. Each participant can share one screen. There are no accounts, moderation controls, recording, camera feeds, or microphone calls.
+The room creator has the same permissions as everyone else. Cloudflare rooms allow up to 10 participants, including temporarily reserved reconnecting members. Each participant can share one screen and one camera. There are no accounts, moderation controls, recording, or microphone calls.
+
+The interface is available in English, Português (Brasil) and Español. It follows the browser language automatically; the footer of the home page and Settings → Appearance can override it, and the choice is remembered on that device.
 
 **Explore the room** opens a clearly marked sample at `/?demo=1`. It does not join a service, send media, or show fabricated network statistics.
 
@@ -32,6 +36,8 @@ The room creator has the same permissions as everyone else. Cloudflare rooms all
 - A second tab/app audio source with independent source levels, mixed locally into one outgoing audio track without changing the shared picture.
 - Individual SFU track closure without renegotiating surviving streams, including ordered partial-close retries.
 - Authenticated room snapshots and media/ICE routes, session ownership checks, bounded payloads and diagnostics, reconnect reservations, and a monthly estimated usage guard.
+- Owner-derived stream ids (one screen and one camera per person), validated session/track identifiers, constant-time token checks, name sanitizing, per-room join and WebSocket rate limits, and a Content-Security-Policy with anti-framing headers on the website.
+- Camera sharing as a separate picture, an Audio switch beside Share screen, saved and named rooms stored on the device, and English / Português (Brasil) / Español.
 - A password-protected owner console with a configurable billing day, manual counter reset, expiring top-right announcement popups, and a maintenance-warning toggle with editable text.
 
 ## Browser and phone support
@@ -125,7 +131,7 @@ The local server is a development preview, bound to localhost. It is not a produ
 5. In `wrangler.toml`, set `ALLOWED_ORIGINS` to the exact HTTPS frontend origins, comma-separated, without paths or trailing slashes. Include only preview origins you intentionally allow.
 6. Review `MONTHLY_EGRESS_CAP_GB`, then run `npm run deploy`.
 
-Leaving `ALLOWED_ORIGINS` unset preserves permissive origin behavior for migration. Configure it for production. CORS is browser access control, not authentication or abuse prevention: this remains a public invite-link service. Consider provider rate limits and access policies if your deployment is targeted.
+`wrangler.toml` ships with `ALLOWED_ORIGINS` set to the production site and the two loopback development origins. Change it if your site uses another origin; removing it restores permissive origin behavior. CORS is browser access control, not authentication or abuse prevention: this remains a public invite-link service. Consider provider rate limits and access policies if your deployment is targeted.
 
 `FALLBACK_TURN_DISABLED = "1"` disables the public relay fallback for Cloudflare rooms. Supply your own TURN instead. Changing it to `"0"` explicitly opts into the public fallback; direct rooms have their separate public relay configuration.
 

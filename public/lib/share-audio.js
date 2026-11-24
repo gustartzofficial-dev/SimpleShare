@@ -14,6 +14,9 @@ export function createShareAudioMixer(
   limiter.knee.value = 3;
   limiter.ratio.value = 12;
   limiter.connect(destination);
+  // Muting zeroes both source gains, keeping the outgoing track and the chosen levels intact.
+  let muted = false;
+  let levels = [1, 0.6];
   const primaryGain = context.createGain();
   const extraGain = context.createGain();
   primaryGain.connect(limiter);
@@ -30,6 +33,10 @@ export function createShareAudioMixer(
   silence.start();
   let extra = null;
   let disposed = false;
+  function applyLevels() {
+    primaryGain.gain.setTargetAtTime(muted ? 0 : levels[0], context.currentTime, 0.015);
+    extraGain.gain.setTargetAtTime(muted ? 0 : levels[1], context.currentTime, 0.015);
+  }
   const stop = (stream) => stream?.getTracks().forEach((track) => track.stop());
   function removeExtra() {
     if (!extra) return;
@@ -46,13 +53,20 @@ export function createShareAudioMixer(
     get extraTrack() {
       return extra?.track || null;
     },
+    get muted() {
+      return muted;
+    },
+    setMuted(value) {
+      muted = Boolean(value);
+      applyLevels();
+    },
     resume() {
       return context.resume();
     },
     setLevels(primary, secondary) {
       const level = (n) => Math.max(0, Math.min(1, Number(n) || 0));
-      primaryGain.gain.setTargetAtTime(level(primary), context.currentTime, 0.015);
-      extraGain.gain.setTargetAtTime(level(secondary), context.currentTime, 0.015);
+      levels = [level(primary), level(secondary)];
+      applyLevels();
     },
     setExtra(stream) {
       const track = stream.getAudioTracks()[0];

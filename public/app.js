@@ -18,7 +18,20 @@ import {
   soundsEnabled,
 } from './lib/sounds.js';
 import { icon, setupAppearance } from './lib/ui.js';
+import {
+  t,
+  setupI18n,
+  applyTranslations,
+  onLanguageChange,
+  currentLanguage,
+  relativeTime,
+} from './lib/i18n.js';
+import { createSavedRooms } from './lib/saved-rooms.js';
+import { setupDesktopAppCard, isDesktopApp } from './lib/desktop-card.js';
+import { cleanDisplayName, PEER_ID_RE } from './lib/safety.js';
+setupI18n(storage);
 const streamAudioPreferences = createStreamAudioPreferences(storage);
+const savedRooms = createSavedRooms(storage);
 const $ = (id) => document.getElementById(id);
 const announcements = createAnnouncements(
   $('globalAnnouncement'),
@@ -44,6 +57,14 @@ const QUALITY = {
   '720p60': { label: '720p 60fps', width: 1280, height: 720, fps: 60, bitrate: 4_000_000 },
   '1080p60': { label: '1080p 60fps', width: 1920, height: 1080, fps: 60, bitrate: 8_000_000 },
 };
+// Cameras are announced with the lightest room profile so usage estimates stay conservative.
+const CAMERA = { profile: '720p30', width: 1280, height: 720, fps: 30, bitrate: 1_500_000 };
+const MAX_WATCHED = { screen: 3, camera: 4 };
+const streamKind = (ann) => (ann?.kind === 'camera' ? 'camera' : 'screen');
+const slotOf = (share) => (share?.kind === 'camera' ? 'camera' : 'share');
+const isCurrent = (share) => Boolean(share) && state[slotOf(share)] === share;
+const outgoing = () => [state.share, state.camera].filter(Boolean);
+const isOwnStreamId = (id) => outgoing().some((share) => share.streamId === id);
 
 const state = {
   focusedId: null,
@@ -68,7 +89,10 @@ const state = {
   leaving: false,
   demo: false,
   share: null,
-  reannounce: null,
+  camera: null,
+  cameraSupported: false,
+  statusKey: 'status.connecting',
+  statusTone: '',
   sessionId: '',
   people: new Map(),
   streams: new Map(),
@@ -121,13 +145,17 @@ function toast(message) {
   clearTimeout(toast._t);
   toast._t = setTimeout(() => el.classList.remove('show'), 4500);
 }
-function setStatus(text, tone = '') {
+// Status values are translation keys so a language change can re-render the current status.
+function setStatus(key, tone = '') {
+  state.statusKey = key;
+  state.statusTone = tone;
   const el = $('status');
   if (el) {
-    el.textContent = text;
+    el.textContent = t(key);
     el.className = `status ${tone}`;
   }
 }
+const sharingStatus = () => (outgoing().length ? 'status.sharing' : 'status.connected');
 function randomId(bytes = 8) {
   const b = new Uint8Array(bytes);
   crypto.getRandomValues(b);
@@ -197,7 +225,16 @@ function savedSession() {
   }
 }
 function streamName(ann) {
-  return state.people.get(ann?.ownerId)?.name || ann?.ownerName || 'Someone';
+  return state.people.get(ann?.ownerId)?.name || ann?.ownerName || t('common.someone');
+}
+function tileLabel(ann) {
+  if (ann?.ownerId === state.participantId || isOwnStreamId(ann?.id))
+    return streamKind(ann) === 'camera'
+      ? t('tile.yourCamera', { name: state.name })
+      : t('tile.you', { name: state.name });
+  return streamKind(ann) === 'camera'
+    ? t('tile.camera', { name: streamName(ann) })
+    : streamName(ann);
 }
 function activePeople() {
   return [...state.people.values()].filter((p) => !p.disconnectedAt);
@@ -244,9 +281,8 @@ async function joinRoom() {
 }
 async function purgeOrphanedOwnStreams() {
   if (!state.participantId) return;
-  const mine = state.share?.streamId || null;
   for (const [id, ann] of [...state.streams]) {
-    if (ann.ownerId !== state.participantId || id === mine) continue;
+    if (ann.ownerId !== state.participantId || isOwnStreamId(id)) continue;
     log(`clearing a stale stream left over from a previous session (${id})`, 'warn');
     try {
       await apiCall(`/api/rooms/${state.roomId}/stream/remove`, {
@@ -361,7 +397,7 @@ function connectSocket() {
       }, 5000);
       log('room socket connected');
       reportWatching();
-      setStatus(state.share ? 'Sharing' : 'Connected', 'ok');
+      setStatus(sharingStatus(), 'ok');
       updateCaptureAvailability();
       resolve();
     };
@@ -396,7 +432,7 @@ function connectSocket() {
       state.livenessTimer = null;
       updateCaptureAvailability();
       log(`room socket closed (code ${e.code}${e.reason ? `, ${e.reason}` : ''})`, 'warn');
-      setStatus('Reconnecting', 'warn');
+      setStatus('status.reconnecting', 'warn');
       scheduleReconnect();
     };
   });
@@ -407,14 +443,12 @@ function scheduleReconnect() {
   const n = state.reconnectAttempts;
   const delay = Math.min(600 * 2 ** Math.min(n - 1, 5), 15000) + Math.floor(Math.random() * 400);
   log(`reconnecting in ${(delay / 1000).toFixed(1)}s (attempt ${n})`);
-  if (n === 8) toast('Still trying to reconnect…');
+  if (n === 8) toast(t('toast.stillReconnecting'));
   state.reconnectTimer = setTimeout(() => {
     state.reconnectTimer = null;
     recoverConnection().catch((err) => {
       if (isQuotaFailure(err)) {
-        showRoomError(
-          'The room service is at capacity. Try again later, or invite everyone using a direct room link.',
-        );
+        showRoomError(t('error.capacity'));
         return;
       }
       log(`reconnect failed: ${err.message}`, 'warn');
@@ -443,14 +477,15 @@ async function performRecovery() {
   $('roomError').classList.add('hidden');
 }
 
+function reannounceAll() {
+  return Promise.all(
+    outgoing().map((share) =>
+      announceShare(share).catch((err) => log(`re-announce failed: ${err.message}`, 'warn')),
+    ),
+  );
+}
 async function resumeAfterReconnect() {
-  if (state.share) {
-    try {
-      await state.reannounce?.();
-    } catch (err) {
-      log(`re-announce failed: ${err.message}`, 'warn');
-    }
-  }
+  await reannounceAll();
   for (const id of [...state.watching]) {
     if (state.subs.has(id)) continue;
     const ann = state.streams.get(id);
@@ -495,6 +530,9 @@ const {
   startTileStats,
   receiveSharedAudio,
   reconcileSnapshot,
+  t,
+  cleanName: cleanDisplayName,
+  PEER_ID_RE,
 });
 
 const isQuotaFailure = (err) =>
@@ -524,7 +562,7 @@ async function applySnapshot(snapshot, reason = 'snapshot') {
     if (!state.people.has(id) && id !== state.participantId) sfxPlay('room-leave');
   const incoming = new Map((snapshot.streams || []).map((s) => [s.id, s]));
   for (const id of [...state.streams.keys()])
-    if (!incoming.has(id) && id !== state.share?.streamId) await dropStream(id, { silent: true });
+    if (!incoming.has(id) && !isOwnStreamId(id)) await dropStream(id, { silent: true });
   for (const ann of incoming.values()) {
     const previous = state.streams.get(ann.id);
     const sub = state.subs.get(ann.id);
@@ -536,11 +574,12 @@ async function applySnapshot(snapshot, reason = 'snapshot') {
       previous.videoTrackName !== ann.videoTrackName ||
       previous.audioTrackName !== ann.audioTrackName ||
       previous.profile !== ann.profile ||
+      previous.kind !== ann.kind ||
       previous.ownerName !== ann.ownerName;
     if (mediaChanged || announcementChanged || !state.tiles.has(ann.id)) await addStream(ann);
     else state.streams.set(ann.id, ann);
   }
-  if (state.share && !state.tiles.has(state.share.streamId)) restoreLocalTile();
+  for (const share of outgoing()) if (!state.tiles.has(share.streamId)) restoreLocalTile(share);
   renderPeople();
   refreshVisibleNames();
   if (reason !== 'poll') log(`room state synchronized (${reason})`);
@@ -720,10 +759,7 @@ const connMode = () => (new URLSearchParams(location.search).get('p2p') === '1' 
 function renderConnModeNote() {
   const note = $('connModeNote');
   if (!note) return;
-  note.textContent =
-    connMode() === 'p2p'
-      ? 'Direct rooms use encrypted signaling through public brokers and a public relay when needed. Your upload grows with each viewer. Everyone must use the same direct invite link. Availability is not guaranteed.'
-      : 'Media is relayed by Cloudflare. One upload regardless of viewer count, and a relay for peers behind strict NAT. Counts against your bandwidth cap.';
+  note.textContent = t(connMode() === 'p2p' ? 'settings.directNote' : 'settings.cloudNote');
 }
 
 let flushSessionsRunning = false;
@@ -759,7 +795,7 @@ function releasePublisher() {
   engine.mediaWaitSince = 0;
 }
 function releaseIdleEngine() {
-  if (!state.share) releasePublisher();
+  if (!outgoing().length) releasePublisher();
   if (P2P.active || state.watching.size || state.subs.size || !state.tracks) return;
   state.tracksSessionSub?.unsubscribe();
   state.pcStateSub?.unsubscribe();
@@ -795,17 +831,18 @@ function initTracks(role = 'receive') {
           `${role} media session rebuilt (${engine.sessionId.slice(0, 8)}… -> ${sessionId.slice(0, 8)}…)`,
           'warn',
         );
-      if (role === 'publish' && engine.sessionId !== sessionId && state.share) {
-        state.share.videoMeta = null;
-        state.share.audioMeta = null;
-        armPublishTimeout(state.share);
-      }
+      if (role === 'publish' && engine.sessionId !== sessionId)
+        for (const share of outgoing()) {
+          share.videoMeta = null;
+          share.audioMeta = null;
+          armPublishTimeout(share);
+        }
       engine.sessionId = sessionId;
     },
     error: (err) => {
       log(`media session error: ${err?.message || err}`, 'error');
-      setStatus('Media unavailable', 'bad');
-      toast(err?.message || 'Media service is unavailable.');
+      setStatus('status.mediaUnavailable', 'bad');
+      toast(err?.message || t('toast.mediaUnavailable'));
     },
   });
   try {
@@ -869,10 +906,10 @@ function initTracks(role = 'receive') {
       if (s === 'connected') {
         state.pcFailures = 0;
         engine.mediaWaitSince = 0;
-        setStatus(state.share ? 'Sharing' : 'Connected', 'ok');
+        setStatus(sharingStatus(), 'ok');
       } else if (s === 'failed' || s === 'disconnected' || s === 'closed') {
         // PartyTracks owns transport recovery; keep its active push/pull subscriptions.
-        setStatus('Reconnecting media', 'warn');
+        setStatus('status.reconnectingMedia', 'warn');
       }
     },
     error: (err) => log('Media state unavailable: ' + err.message, 'debug'),
@@ -889,8 +926,8 @@ async function resetTracks({ silent = false } = {}) {
     if (!silent) log('rebuilding media engine', 'warn');
     const watched = [...state.watching];
     for (const id of [...state.subs.keys()]) await teardownSubscription(id, { keepTile: true });
-    const share = state.share;
-    if (share) {
+    const shares = outgoing();
+    for (const share of shares) {
       for (const sub of share.subs) {
         try {
           sub.unsubscribe();
@@ -919,9 +956,9 @@ async function resetTracks({ silent = false } = {}) {
     state.tracks = null;
     state.sessionId = '';
     releasePublisher();
-    if (!share && !watched.length) return;
+    if (!shares.length && !watched.length) return;
     if (watched.length) initTracks();
-    if (share && state.share === share) await publishShare(share);
+    for (const share of shares) if (isCurrent(share)) await publishShare(share);
     for (const id of watched) {
       const ann = state.streams.get(id);
       if (ann)
@@ -954,7 +991,7 @@ async function captureShare() {
     if (err?.name === 'NotAllowedError') log('screen picker cancelled');
     else {
       log(`screen capture failed: ${err.message}`, 'error');
-      toast(err.message || 'Could not start sharing.');
+      toast(t('toast.captureFailed'));
     }
     return;
   }
@@ -965,8 +1002,8 @@ async function captureShare() {
   const videoTrack = media.getVideoTracks()[0];
   let audioTrack = media.getAudioTracks()[0] || null;
   if (!videoTrack) {
-    media.getTracks().forEach((t) => t.stop());
-    toast('No video track was captured.');
+    media.getTracks().forEach((track) => track.stop());
+    toast(t('toast.noVideo'));
     return;
   }
   try {
@@ -989,17 +1026,11 @@ async function captureShare() {
       audioTrack.stop();
     } catch {}
     audioTrack = null;
-    toast(
-      'Full-screen system audio was blocked to prevent other apps leaking into this stream. Share the app window or browser tab for localized audio.',
-    );
+    toast(t('toast.systemAudioBlocked'));
     log('blocked monitor/system audio track to prevent audio bleed', 'warn');
   }
   if (wantAudio && !audioTrack)
-    toast(
-      surface === 'monitor'
-        ? 'For localized audio, share the specific app window or browser tab.'
-        : 'This browser did not provide audio for that source. Chrome/Edge work best for window/tab audio.',
-    );
+    toast(surface === 'monitor' ? t('toast.audioPickWindow') : t('toast.audioUnavailable'));
   try {
     videoTrack.contentHint = $('contentHint').value;
   } catch {}
@@ -1020,9 +1051,7 @@ async function captureShare() {
         'The selected screen capture ended; the game may have replaced its fullscreen window.',
         'warn',
       );
-      toast(
-        'Screen capture ended. If your game changed fullscreen modes, share its display instead.',
-      );
+      toast(t('toast.captureEnded'));
       stopShare().catch(() => {});
     },
     { once: true },
@@ -1037,7 +1066,7 @@ async function captureShare() {
       audioMixer = createShareAudioMixer(audioTrack, {
         onExtraEnded: () => {
           updateShareAudioUi();
-          toast('The additional audio source ended. Your screen is still sharing.');
+          toast(t('toast.extraAudioEnded'));
         },
       });
       if (audioTrack) media.removeTrack(audioTrack);
@@ -1050,6 +1079,7 @@ async function captureShare() {
   }
   const streamId = `${state.participantId}-share`;
   const share = {
+    kind: 'screen',
     streamId,
     media,
     subs: [],
@@ -1061,22 +1091,17 @@ async function captureShare() {
     publishAttempts: 0,
   };
   state.share = share;
-  state.reannounce = () => announceShare(share);
   setSharingUi(true);
   updateShareAudioLevels();
-  setStatus('Publishing', 'warn');
-  showLocalTile(
-    {
-      id: streamId,
-      ownerId: state.participantId,
-      ownerName: `${state.name} (you)`,
-      profile: qualityId,
-      audio: Boolean(audioTrack),
-    },
-    media,
-  );
+  setStatus('status.publishing', 'warn');
+  restoreLocalTile(share);
+  await startPublishing(share);
+}
+// Publication is shared by screen and camera: each has its own stream, but both use one
+// publisher media session.
+async function startPublishing(share) {
   if (state.demo) {
-    setStatus('Local preview', 'ok');
+    setStatus('status.localPreview', 'ok');
     return;
   }
   if (P2P.active) {
@@ -1085,6 +1110,152 @@ async function captureShare() {
   }
   await publishShare(share);
 }
+const cameraAvailable = () =>
+  window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function';
+function cameraUsable() {
+  return cameraAvailable() && (state.demo || P2P.active || state.cameraSupported);
+}
+function cameraConstraints(deviceId) {
+  return {
+    audio: false,
+    video: {
+      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+      width: { ideal: CAMERA.width },
+      height: { ideal: CAMERA.height },
+      frameRate: { ideal: CAMERA.fps, max: CAMERA.fps },
+    },
+  };
+}
+async function captureCamera() {
+  if (state.camera || state.budgetBlocked || state.leaving) return;
+  const deviceId = $('cameraSource').value;
+  let media;
+  try {
+    log('requesting camera');
+    try {
+      media = await navigator.mediaDevices.getUserMedia(cameraConstraints(deviceId));
+    } catch (error) {
+      // A remembered camera can be unplugged; fall back to the default device once.
+      if (!deviceId || !['OverconstrainedError', 'NotFoundError'].includes(error?.name))
+        throw error;
+      log('saved camera is unavailable — using the default camera', 'warn');
+      media = await navigator.mediaDevices.getUserMedia(cameraConstraints(''));
+    }
+  } catch (err) {
+    if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') {
+      log('camera permission was not granted');
+      toast(t('toast.cameraDenied'));
+    } else if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') {
+      toast(t('toast.cameraMissing'));
+    } else if (err?.name === 'NotReadableError' || err?.name === 'AbortError') {
+      toast(t('toast.cameraBusy'));
+    } else {
+      log(`camera failed: ${err?.message || err}`, 'error');
+      toast(t('toast.cameraFailed'));
+    }
+    return;
+  }
+  // Cameras never carry a microphone in SimpleShare.
+  for (const track of media.getAudioTracks()) {
+    media.removeTrack(track);
+    track.stop();
+  }
+  const videoTrack = media.getVideoTracks()[0];
+  if (!videoTrack || state.leaving || state.budgetBlocked || state.camera) {
+    media.getTracks().forEach((track) => track.stop());
+    return;
+  }
+  try {
+    videoTrack.contentHint = 'motion';
+  } catch {}
+  const settings = videoTrack.getSettings();
+  log(
+    `camera ${settings.width || '?'}x${settings.height || '?'} @ ${Math.round(settings.frameRate || 0)}fps`,
+  );
+  refreshCameraList().catch(() => {});
+  const camera = {
+    kind: 'camera',
+    streamId: `${state.participantId}-camera`,
+    media,
+    subs: [],
+    videoMeta: null,
+    audioMeta: null,
+    profile: CAMERA.profile,
+    audioMixer: null,
+    encodings$: null,
+    publishAttempts: 0,
+  };
+  videoTrack.addEventListener(
+    'ended',
+    () => {
+      if (state.camera !== camera) return;
+      log('the camera stopped delivering video', 'warn');
+      toast(t('toast.cameraEnded'));
+      stopCamera().catch(() => {});
+    },
+    { once: true },
+  );
+  state.camera = camera;
+  setCameraUi(true);
+  setStatus('status.publishing', 'warn');
+  restoreLocalTile(camera);
+  await startPublishing(camera);
+}
+let cameraPending = false;
+async function toggleCamera() {
+  if (cameraPending) return;
+  if (state.camera) {
+    await stopCamera();
+    return;
+  }
+  if ($('cameraBtn').disabled) return;
+  cameraPending = true;
+  updateCaptureAvailability();
+  try {
+    await captureCamera();
+    renderPeople();
+  } catch (error) {
+    log(error.message, 'error');
+    toast(t('toast.cameraFailed'));
+    await stopCamera();
+  } finally {
+    cameraPending = false;
+    updateCaptureAvailability();
+  }
+}
+function setCameraUi(on) {
+  const button = $('cameraBtn');
+  button.setAttribute('aria-pressed', String(on));
+  button.classList.toggle('on', on);
+  button.innerHTML =
+    `<i class="ph ph-${on ? 'video-camera-slash' : 'video-camera'}" aria-hidden="true"></i>` +
+    '<span class="dock-toggle-label"></span>';
+  button.querySelector('.dock-toggle-label').textContent = t(on ? 'dock.cameraOn' : 'dock.camera');
+  button.title = t(on ? 'dock.cameraStop' : 'dock.cameraStart');
+  button.setAttribute('aria-label', button.title);
+  $('connMode').disabled = Boolean(outgoing().length) || state.demo;
+  renderSelfStatus();
+}
+async function refreshCameraList() {
+  const select = $('cameraSource');
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+    (device) => device.kind === 'videoinput' && device.deviceId,
+  );
+  const saved = storage.get('simpleshare-camera') || '';
+  const current = select.value || saved;
+  const options = [new Option(t('settings.cameraDefault'), '')];
+  devices.forEach((device, index) =>
+    options.push(
+      new Option(
+        String(device.label || t('settings.cameraNumber', { n: index + 1 })).slice(0, 80),
+        device.deviceId,
+      ),
+    ),
+  );
+  select.replaceChildren(...options);
+  select.value = devices.some((device) => device.deviceId === current) ? current : '';
+}
 let extraAudioPending = false;
 function updateShareAudioUi() {
   const supported =
@@ -1092,20 +1263,63 @@ function updateShareAudioUi() {
   const mixer = state.share?.audioMixer;
   $('addExtraAudioBtn').disabled = !supported || !mixer || extraAudioPending || state.leaving;
   $('addExtraAudioBtn').textContent = extraAudioPending
-    ? 'Choosing audio…'
+    ? t('audio.choosing')
     : mixer?.extraTrack
-      ? 'Change audio source'
-      : 'Add audio source';
+      ? t('audio.change')
+      : t('audio.add');
   $('removeExtraAudioBtn').hidden = !mixer?.extraTrack;
   $('removeExtraAudioBtn').disabled = extraAudioPending;
   $('shareAudioLevels').hidden = !mixer;
   $('extraAudioStatus').textContent = !supported
-    ? 'You can listen here. Additional capture requires a supported desktop browser.'
+    ? t('audio.listenOnly')
     : mixer?.extraTrack
-      ? `Added: ${mixer.extraTrack.label || 'Tab or app audio'}`
+      ? t('audio.added', { label: mixer.extraTrack.label || t('audio.tabOrApp') })
       : mixer
-        ? 'Choose another tab or app and enable its audio. Only its sound is added.'
-        : 'Start sharing with “Include source audio” enabled, then add another tab or app here.';
+        ? t('audio.chooseAnother')
+        : t('audio.startFirst');
+  updateShareAudioToggle();
+}
+// The dock's Audio switch is the "include source audio" preference before sharing, and a live
+// mute for the outgoing screen audio while sharing.
+// Kept in memory as well so the switch works when browser storage is unavailable.
+let shareAudioPreference = storage.get('simpleshare-share-audio') !== 'off';
+function updateShareAudioToggle() {
+  const input = $('withAudio');
+  const toggle = $('shareAudioToggle');
+  const share = state.share;
+  const mixer = share?.audioMixer;
+  if (share) {
+    input.checked = Boolean(mixer) && !mixer.muted;
+    input.disabled = !mixer;
+  } else {
+    input.checked = shareAudioPreference;
+    input.disabled = false;
+  }
+  const title = !share
+    ? t(input.checked ? 'dock.audioIncluded' : 'dock.audioExcluded')
+    : !mixer
+      ? t('dock.audioUnavailable')
+      : t(input.checked ? 'dock.audioLive' : 'dock.audioMuted');
+  toggle.title = title;
+  input.setAttribute('aria-label', title);
+  toggle.classList.toggle('on', input.checked);
+  toggle.classList.toggle('disabled', input.disabled);
+  const glyph = toggle.querySelector('i');
+  glyph.className = `ph ph-${input.checked ? 'waveform' : 'waveform-slash'}`;
+}
+function changeShareAudio() {
+  const input = $('withAudio');
+  const mixer = state.share?.audioMixer;
+  if (state.share) {
+    if (!mixer) return updateShareAudioToggle();
+    mixer.setMuted(!input.checked);
+    log(input.checked ? 'shared screen audio unmuted' : 'shared screen audio muted');
+    toast(t(input.checked ? 'toast.shareAudioOn' : 'toast.shareAudioOff'));
+  } else {
+    shareAudioPreference = input.checked;
+    storage.set('simpleshare-share-audio', input.checked ? 'on' : 'off');
+  }
+  updateShareAudioToggle();
 }
 function updateShareAudioLevels() {
   const primary = Number($('primaryMixSlider').value);
@@ -1135,9 +1349,7 @@ async function addExtraAudio() {
       return;
     }
     if (capture.getVideoTracks()[0]?.getSettings().displaySurface === 'monitor')
-      throw new Error(
-        'Choose a specific tab or app for additional audio, rather than a whole screen.',
-      );
+      throw Object.assign(new Error(t('audio.noWholeScreen')), { localized: true });
     share.audioMixer.setExtra(capture);
     updateShareAudioLevels();
     log('Additional tab/app audio mixed into the existing shared audio track');
@@ -1147,22 +1359,21 @@ async function addExtraAudio() {
       log('additional audio picker cancelled; sharing continues');
     else {
       log(`Additional audio: ${error.message}`, 'warn');
-      toast(error.message);
+      toast(error.localized ? error.message : t('audio.noLiveAudio'));
     }
   } finally {
     extraAudioPending = false;
     updateShareAudioUi();
   }
 }
-let announceTimer = null;
 function scheduleAnnounce(share, delay = 150) {
-  clearTimeout(announceTimer);
-  announceTimer = setTimeout(async () => {
+  clearTimeout(share.announceTimer);
+  share.announceTimer = setTimeout(async () => {
     try {
       await announceShare(share);
       share.announceFailures = 0;
     } catch (error) {
-      if (state.share !== share || state.leaving) return;
+      if (!isCurrent(share) || state.leaving) return;
       share.announceFailures = (share.announceFailures || 0) + 1;
       log('Room announcement failed; retrying: ' + error.message, 'warn');
       scheduleAnnounce(share, Math.min(500 * 2 ** Math.min(share.announceFailures - 1, 4), 8000));
@@ -1174,11 +1385,12 @@ function announceShare(share) {
   return share.announceQueue(() => sendShareAnnouncement(share));
 }
 async function sendShareAnnouncement(share) {
-  if (state.share !== share || !share.videoMeta?.trackName || !share.videoMeta?.sessionId) return;
+  if (!isCurrent(share) || !share.videoMeta?.trackName || !share.videoMeta?.sessionId) return;
   const currentAudio =
     share.audioMeta?.sessionId === share.videoMeta.sessionId ? share.audioMeta : null;
   const stream = {
     id: share.streamId,
+    kind: share.kind === 'camera' ? 'camera' : 'screen',
     sessionId: share.videoMeta.sessionId,
     videoTrackName: share.videoMeta.trackName,
     audioTrackName: currentAudio?.trackName || null,
@@ -1189,37 +1401,42 @@ async function sendShareAnnouncement(share) {
     method: 'POST',
     body: envelope({ stream }),
   });
-  if (state.share !== share || state.leaving) return;
+  if (!isCurrent(share) || state.leaving) return;
   flushRetiredSessions().catch(() => {});
   log(
-    `announced to room (session ${stream.sessionId.slice(0, 8)}…)${stream.audio ? ' + audio' : ''}`,
+    `announced ${stream.kind} to room (session ${stream.sessionId.slice(0, 8)}…)${stream.audio ? ' + audio' : ''}`,
   );
-  setStatus('Sharing', 'ok');
+  setStatus('status.sharing', 'ok');
 }
 function armPublishTimeout(share) {
   clearTimeout(share.publishTimer);
   share.publishStartedAt ||= Date.now();
   const remaining = Math.max(1, 60000 - (Date.now() - share.publishStartedAt));
   share.publishTimer = setTimeout(() => {
-    if (state.share !== share || share.videoMeta) return;
+    if (!isCurrent(share) || share.videoMeta) return;
     log(
-      'Screen publication did not recover within 60s; stopping capture without resetting watched streams',
+      `${share.kind === 'camera' ? 'Camera' : 'Screen'} publication did not recover within 60s; stopping capture without resetting watched streams`,
       'error',
     );
-    toast(
-      'Your screen could not connect within 60 seconds. Open the room log for the actual connection error, then try again.',
-    );
-    stopShare().catch((error) => log(error.message, 'warn'));
+    toast(t(share.kind === 'camera' ? 'toast.cameraTimeout' : 'toast.publishTimeout'));
+    stopOutgoing(share).catch((error) => log(error.message, 'warn'));
   }, remaining);
+}
+function encodingFor(share) {
+  if (share.kind === 'camera') return CAMERA;
+  return QUALITY[share.profile] || QUALITY['720p60'];
 }
 async function publishShare(share) {
   const tracks = initTracks('publish');
-  const q = QUALITY[share.profile] || QUALITY['720p60'];
+  const q = encodingFor(share);
   const videoTrack = share.media.getVideoTracks()[0];
   const audioTrack = share.media.getAudioTracks()[0] || null;
   if (!videoTrack || videoTrack.readyState === 'ended') {
-    log('cannot publish: the screen capture has ended', 'error');
-    await stopShare();
+    log(
+      `cannot publish: the ${share.kind === 'camera' ? 'camera' : 'screen capture'} has ended`,
+      'error',
+    );
+    await stopOutgoing(share);
     return;
   }
   clearTimeout(share.publishTimer);
@@ -1228,12 +1445,14 @@ async function publishShare(share) {
   const encodings$ = new BehaviorSubject([{ maxBitrate: q.bitrate, maxFramerate: q.fps }]);
   share.encodings$ = encodings$;
   const videoSource$ = new ReplaySubject(1);
-  log(`publishing video at up to ${(q.bitrate / 1e6).toFixed(1)} Mbps`);
+  log(
+    `publishing ${share.kind === 'camera' ? 'camera' : 'video'} at up to ${(q.bitrate / 1e6).toFixed(1)} Mbps`,
+  );
   share.subs.push(
     tracks.push(videoSource$, { sendEncodings$: encodings$ }).subscribe({
       next: (meta) => {
         if (
-          state.share !== share ||
+          !isCurrent(share) ||
           share.publishAttempts !== attempt ||
           meta.sessionId !== state.publisher.sessionId
         )
@@ -1245,10 +1464,10 @@ async function publishShare(share) {
         scheduleAnnounce(share);
       },
       error: (err) => {
-        if (state.share !== share) return;
-        stopShare().catch(() => {});
+        if (!isCurrent(share)) return;
+        stopOutgoing(share).catch(() => {});
         log(`video publish failed: ${err?.message || err}`, 'error');
-        toast(`Video publish failed: ${err?.message || err}`);
+        toast(t('toast.publishFailed', { reason: String(err?.message || err).slice(0, 160) }));
       },
     }),
   );
@@ -1258,7 +1477,7 @@ async function publishShare(share) {
       tracks.push(audioSource$).subscribe({
         next: (meta) => {
           if (
-            state.share !== share ||
+            !isCurrent(share) ||
             share.publishAttempts !== attempt ||
             meta.sessionId !== state.publisher.sessionId
           )
@@ -1269,7 +1488,7 @@ async function publishShare(share) {
         },
         error: (err) => {
           log(`audio publish failed: ${err?.message || err}`, 'warn');
-          toast('Video is live, but shared audio failed to publish.');
+          toast(t('toast.audioPublishFailed'));
         },
       }),
     );
@@ -1279,27 +1498,43 @@ async function publishShare(share) {
   armPublishTimeout(share);
 }
 
+function renderSelfStatus() {
+  const key =
+    state.share && state.camera
+      ? 'self.sharingBoth'
+      : state.share
+        ? 'self.sharing'
+        : state.camera
+          ? 'self.camera'
+          : 'self.inRoom';
+  $('selfStatus').textContent = t(key);
+}
 function setSharingUi(sharing) {
-  $('selfStatus').textContent = sharing ? 'You · Sharing your screen' : 'You · In the room';
-  $('sharingHelp').textContent = sharing
-    ? 'Stop sharing to change your capture preferences.'
-    : 'Quality preferences apply to the next share. Audio availability depends on your browser.';
-  $('connMode').disabled = sharing || state.demo;
+  renderSelfStatus();
+  $('sharingHelp').textContent = t(sharing ? 'settings.helpSharing' : 'settings.helpIdle');
+  $('connMode').disabled = Boolean(outgoing().length) || state.demo;
   $('shareBtn').classList.toggle('hidden', sharing);
   $('stopBtn').classList.toggle('hidden', !sharing);
   $('quality').disabled = sharing;
   $('contentHint').disabled = sharing;
-  $('withAudio').disabled = sharing;
   updateShareAudioUi();
 }
-async function stopShare() {
-  const share = state.share;
-  if (!share) return;
-  state.share = null;
+function stopShare() {
+  return stopOutgoing(state.share);
+}
+function stopCamera() {
+  return stopOutgoing(state.camera);
+}
+function stopAllOutgoing() {
+  return Promise.all([stopShare(), stopCamera()]);
+}
+async function stopOutgoing(share) {
+  if (!share || !isCurrent(share)) return;
+  const camera = share.kind === 'camera';
+  state[slotOf(share)] = null;
   share.audioMixer?.dispose();
-  state.reannounce = null;
-  clearTimeout(announceTimer);
-  announceTimer = null;
+  clearTimeout(share.announceTimer);
+  share.announceTimer = null;
   clearTimeout(share.publishTimer);
   for (const sub of share.subs) {
     try {
@@ -1309,16 +1544,17 @@ async function stopShare() {
   try {
     share.encodings$?.complete();
   } catch {}
-  share.media.getTracks().forEach((t) => {
+  share.media.getTracks().forEach((track) => {
     try {
-      t.stop();
+      track.stop();
     } catch {}
   });
   removeTile(share.streamId);
-  setSharingUi(false);
-  setStatus('Connected', 'ok');
+  if (camera) setCameraUi(false);
+  else setSharingUi(false);
+  if (!state.leaving) setStatus(sharingStatus(), 'ok');
   if (P2P.active) {
-    p2pCloseAllOutbound();
+    p2pCloseAllOutbound(share.kind === 'camera' ? 'camera' : 'screen');
     await p2pHello().catch(() => {});
     p2pRebuild();
   } else if (!state.demo && !state.leaving)
@@ -1332,7 +1568,9 @@ async function stopShare() {
     }
   flushRetiredSessions().catch(() => {});
   releaseIdleEngine();
-  log('stopped sharing');
+  updateCaptureAvailability();
+  renderPeople();
+  log(camera ? 'camera stopped' : 'stopped sharing');
 }
 
 const sameTarget = (a, b) =>
@@ -1359,9 +1597,9 @@ async function addStreamInner(ann) {
   const isNewStream = !state.streams.has(ann.id);
   state.streams.set(ann.id, ann);
   if (isNewStream && ann.ownerId !== state.participantId) sfxPlay('stream-start');
-  if (ann.ownerId === state.participantId || ann.id === state.share?.streamId) {
-    if (state.share && ann.id === state.share.streamId && !state.tiles.has(ann.id))
-      restoreLocalTile();
+  if (ann.ownerId === state.participantId || isOwnStreamId(ann.id)) {
+    const own = outgoing().find((share) => share.streamId === ann.id);
+    if (own && !state.tiles.has(ann.id)) restoreLocalTile(own);
     renderPeople();
     return;
   }
@@ -1478,7 +1716,7 @@ function armReceiveTimeout(ann, entry, tile) {
     if (entry.disposed || (entry.committed && entry.videoMedia.getVideoTracks().length)) return;
     entry.needsRetry = true;
     log('no decoded video from ' + ann.ownerName + ' after 15s', 'error');
-    tile.note.textContent = 'No video yet — retrying…';
+    tile.note.textContent = t('tile.noVideoYet');
     tile.note.classList.remove('hidden');
   }, 15000);
 }
@@ -1508,7 +1746,7 @@ async function subscribe(ann, { previous = null } = {}) {
   state.subs.set(ann.id, entry);
   state.subAttempts.set(ann.id, entry.attempt);
   const tile = previous ? state.tiles.get(ann.id) : showLiveTile(ann, videoMedia);
-  tile.note.textContent = previous ? 'Reconnecting this stream…' : 'Connecting…';
+  tile.note.textContent = t(previous ? 'tile.reconnecting' : 'tile.connecting');
   tile.note.classList.remove('hidden');
   armReceiveTimeout(ann, entry, tile);
   entry.subs.push(
@@ -1569,7 +1807,7 @@ async function subscribe(ann, { previous = null } = {}) {
           entry.needsRetry = true;
           clearTimeout(entry.stall);
           log(`video pull failed for ${ann.ownerName}: ${err?.message || err}`, 'error');
-          tile.note.textContent = `Video failed: ${err?.message || err}`;
+          tile.note.textContent = t('tile.videoFailed');
           tile.note.classList.remove('hidden');
         },
       }),
@@ -1579,8 +1817,12 @@ async function subscribe(ann, { previous = null } = {}) {
 async function watchStream(streamId) {
   const ann = state.streams.get(streamId);
   if (!ann || state.watching.has(streamId) || state.budgetBlocked) return;
-  if (state.watching.size >= 3) {
-    toast('You can watch up to 3 screens at once. Close one to watch another.');
+  const kind = streamKind(ann);
+  const watchingKind = [...state.watching].filter(
+    (id) => streamKind(state.streams.get(id)) === kind,
+  ).length;
+  if (watchingKind >= MAX_WATCHED[kind]) {
+    toast(t(kind === 'camera' ? 'toast.watchLimitCamera' : 'toast.watchLimit'));
     return;
   }
   state.watching.add(streamId);
@@ -1622,11 +1864,12 @@ async function teardownSubscription(streamId, { keepTile = false } = {}) {
 }
 async function dropStream(streamId, { silent = false, viaOwnerLeaving = false } = {}) {
   const ann = state.streams.get(streamId);
-  if (streamId === state.share?.streamId) {
+  const own = outgoing().find((share) => share.streamId === streamId);
+  if (own) {
     state.streams.delete(streamId);
-    if (!state.tiles.has(streamId)) restoreLocalTile();
+    if (!state.tiles.has(streamId)) restoreLocalTile(own);
     if (!P2P.active && !state.leaving)
-      state.reannounce?.().catch((error) => log(error.message, 'warn'));
+      announceShare(own).catch((error) => log(error.message, 'warn'));
     return;
   }
   state.streams.delete(streamId);
@@ -1637,18 +1880,18 @@ async function dropStream(streamId, { silent = false, viaOwnerLeaving = false } 
   await teardownSubscription(streamId);
   removeTile(streamId);
   if (!silent && ann && ann.ownerId !== state.participantId)
-    log(`${ann.ownerName} stopped sharing`);
+    log(`${ann.ownerName} stopped ${streamKind(ann) === 'camera' ? 'their camera' : 'sharing'}`);
   renderPeople();
 }
 
-function restoreLocalTile() {
-  const share = state.share;
+function restoreLocalTile(share = state.share) {
   if (!share) return;
   showLocalTile(
     {
       id: share.streamId,
+      kind: share.kind === 'camera' ? 'camera' : 'screen',
       ownerId: state.participantId,
-      ownerName: state.name + ' (you)',
+      ownerName: tileLabel({ id: share.streamId, kind: share.kind, ownerId: state.participantId }),
       profile: share.profile,
       audio: share.media.getAudioTracks().length > 0,
     },
@@ -1670,15 +1913,20 @@ function revealTileControls(entry) {
       entry.card.classList.remove('controls-visible');
   }, 2200);
 }
+// Tile chrome is built from DOM nodes; translated labels are applied by relabelTile so a
+// language change can update existing tiles without recreating their media elements.
 function ensureTile(ann, isLocal = false) {
   let entry = state.tiles.get(ann.id);
-  if (entry) return entry;
+  if (entry) {
+    entry.kind = streamKind(ann);
+    entry.card.classList.toggle('camera', entry.kind === 'camera');
+    return entry;
+  }
   const card = document.createElement('div');
   card.tabIndex = 0;
-  card.setAttribute('aria-label', streamName(ann) + ' screen');
-  card.className = `tile${isLocal ? ' local' : ''}`;
+  card.className = `tile${isLocal ? ' local' : ''}${streamKind(ann) === 'camera' ? ' camera' : ''}`;
   const volumeId = 'volume-' + randomId(6);
-  card.innerHTML = `<video aria-label="Shared screen" autoplay playsinline muted></video><audio autoplay></audio><div class="tile-idle hidden"><div class="idle-avatar"></div><div class="idle-name"></div><div class="idle-sub"></div><button class="primary idle-watch">Watch stream</button></div><div class="tile-note hidden"></div><div class="tile-bar"><span class="tile-name"></span><span class="tile-actions"><span class="tile-meta"></span><div id="${volumeId}" class="tile-volume hidden" role="group" aria-label="Shared audio volume"><label>Volume <output class="tile-volume-value">80%</output><input class="tile-volume-range" type="range" min="0" max="100" value="80" aria-label="Stream volume"></label><button class="tile-action-btn tile-mute" aria-label="Mute shared audio">${icon('speaker-high')}</button></div><button class="tile-action-btn tile-audio hidden" aria-label="Audio volume" title="Audio volume" aria-expanded="false" aria-controls="${volumeId}">${icon('speaker-high')}</button><button class="tile-action-btn tile-focus" title="Focus this stream" aria-label="Focus this stream" aria-pressed="false">${icon('arrows-out-simple')}</button><button class="tile-action-btn tile-fullscreen" aria-label="Full screen" title="Full screen">${icon('corners-out')}</button><button class="tile-action-btn tile-stop hidden">Close</button></span></div>`;
+  card.innerHTML = `<video autoplay playsinline muted></video><audio autoplay></audio><div class="tile-idle hidden"><div class="idle-avatar"></div><div class="idle-name"></div><div class="idle-sub"></div><button class="primary idle-watch"></button></div><div class="tile-note hidden"></div><div class="tile-bar"><span class="tile-name"></span><span class="tile-actions"><span class="tile-meta"></span><div id="${volumeId}" class="tile-volume hidden" role="group"><label><span class="tile-volume-label"></span> <output class="tile-volume-value">80%</output><input class="tile-volume-range" type="range" min="0" max="100" value="80"></label><button class="tile-action-btn tile-mute">${icon('speaker-high')}</button></div><button class="tile-action-btn tile-audio hidden" aria-expanded="false" aria-controls="${volumeId}">${icon('speaker-high')}</button><button class="tile-action-btn tile-focus" aria-pressed="false">${icon('arrows-out-simple')}</button><button class="tile-action-btn tile-fullscreen">${icon('corners-out')}</button><button class="tile-action-btn tile-stop hidden"></button></span></div>`;
   entry = {
     card,
     video: card.querySelector('video'),
@@ -1696,15 +1944,18 @@ function ensureTile(ann, isLocal = false) {
     statsTimer: null,
     lastFrameAt: 0,
     lastMediaTime: -1,
+    streamId: ann.id,
+    kind: streamKind(ann),
   };
+  relabelTile(entry);
   card.querySelector('.tile-fullscreen').addEventListener('click', async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
-      else if (card.requestFullscreen) await card.requestFullscreen();
+      else if (card.requestFullscreen) await card.requestFullscreen({ navigationUI: 'hide' });
       else if (entry.video.webkitEnterFullscreen) entry.video.webkitEnterFullscreen();
-      else toast('Full screen isn’t available in this browser.');
+      else toast(t('toast.noFullscreen'));
     } catch {
-      toast('Couldn’t enter full screen.');
+      toast(t('toast.fullscreenFailed'));
     }
   });
   entry.video.addEventListener('loadedmetadata', () => syncFocusRatio(entry));
@@ -1781,6 +2032,54 @@ function ensureTile(ann, isLocal = false) {
   renderGrid();
   return entry;
 }
+function relabelTile(entry, ann = state.streams.get(entry.streamId)) {
+  const isLocal = entry.card.classList.contains('local');
+  const target = ann || { id: entry.streamId, kind: entry.kind, ownerId: '' };
+  const label = isLocal
+    ? tileLabel({ ...target, ownerId: state.participantId })
+    : tileLabel(target);
+  const camera = streamKind(target) === 'camera';
+  entry.card.setAttribute(
+    'aria-label',
+    t(camera ? 'tile.ariaCamera' : 'tile.ariaScreen', { name: label }),
+  );
+  entry.video.setAttribute('aria-label', t(camera ? 'tile.videoCamera' : 'tile.videoScreen'));
+  const idle = entry.card.classList.contains('idle');
+  if (entry.fixedLabel) {
+    entry.card.querySelector('.tile-name').textContent = t(entry.fixedLabel);
+    entry.card.setAttribute('aria-label', t('tile.ariaScreen', { name: t(entry.fixedLabel) }));
+  } else
+    entry.card.querySelector('.tile-name').textContent = idle
+      ? t(camera ? 'tile.cameraLive' : 'tile.isLive', { name: streamName(target) })
+      : label;
+  if (idle) {
+    const name = streamName(target);
+    entry.idle.querySelector('.idle-avatar').textContent = name.slice(0, 1).toUpperCase();
+    entry.idle.querySelector('.idle-name').textContent = camera ? t('tile.camera', { name }) : name;
+    entry.idle.querySelector('.idle-sub').textContent = !entry.ready
+      ? t('tile.starting')
+      : camera
+        ? t('tile.cameraMeta')
+        : `${(QUALITY[target.profile] || QUALITY['720p60']).label}${target.audio ? ' · ' + t('tile.audio') : ''}`;
+    entry.idle.querySelector('.idle-watch').textContent = !entry.ready
+      ? t('tile.starting')
+      : t(camera ? 'tile.watchCamera' : 'tile.watch');
+  }
+  entry.volumeWrap.setAttribute('aria-label', t('tile.volumeGroup'));
+  entry.card.querySelector('.tile-volume-label').textContent = t('tile.volume');
+  entry.volumeRange.setAttribute('aria-label', t('tile.streamVolume'));
+  entry.audioBtn.setAttribute('aria-label', t('tile.audioVolume'));
+  entry.audioBtn.title = t('tile.audioVolume');
+  const fullscreen = entry.card.querySelector('.tile-fullscreen');
+  fullscreen.setAttribute('aria-label', t('tile.fullscreen'));
+  fullscreen.title = t('tile.fullscreen');
+  entry.card.querySelector('.tile-stop').textContent = t('tile.close');
+  const focus = entry.card.querySelector('.tile-focus');
+  const main = focus.getAttribute('aria-pressed') === 'true';
+  focus.setAttribute('aria-label', t(main ? 'tile.returnToGrid' : 'tile.focus'));
+  focus.title = t(main ? 'tile.returnToGrid' : 'tile.focus');
+  renderTileAudio(entry);
+}
 function showIdleTile(ann, ready) {
   const e = ensureTile(ann, false);
   clearInterval(e.statsTimer);
@@ -1794,17 +2093,11 @@ function showIdleTile(ann, ready) {
   e.card.querySelector('.tile-stop').classList.add('hidden');
   e.audioBtn.classList.add('hidden');
   e.volumeWrap.classList.add('hidden');
-  const name = streamName(ann);
-  e.idle.querySelector('.idle-avatar').textContent = name.slice(0, 1).toUpperCase();
-  e.idle.querySelector('.idle-name').textContent = name;
-  e.idle.querySelector('.idle-sub').textContent = ready
-    ? `${(QUALITY[ann.profile] || QUALITY['720p60']).label}${ann.audio ? ' · Audio' : ''}`
-    : 'Starting…';
+  e.ready = ready;
   const b = e.idle.querySelector('.idle-watch');
   b.disabled = !ready || state.budgetBlocked;
-  b.textContent = ready ? 'Watch Stream' : 'Starting…';
-  e.card.querySelector('.tile-name').textContent = `${name} is live`;
   e.card.querySelector('.tile-meta').textContent = '';
+  relabelTile(e, ann);
   return e;
 }
 function showLiveTile(ann, media) {
@@ -1815,7 +2108,7 @@ function showLiveTile(ann, media) {
   e.video.srcObject = media;
   e.video.muted = true;
   e.video.play().catch(() => {});
-  e.card.querySelector('.tile-name').textContent = streamName(ann);
+  relabelTile(e, ann);
   e.lastFrameAt = 0;
   clearInterval(e.statsTimer);
   startTileStats(e, ann);
@@ -1831,7 +2124,7 @@ function showLocalTile(ann, media) {
   e.video.srcObject = media;
   e.video.muted = true;
   e.video.play().catch(() => {});
-  e.card.querySelector('.tile-name').textContent = ann.ownerName;
+  relabelTile(e, ann);
   e.lastFrameAt = Date.now();
   clearInterval(e.statsTimer);
   startTileStats(e, ann);
@@ -1865,7 +2158,11 @@ function startTileStats(e, ann) {
     last = now;
     const w = e.video.videoWidth,
       h = e.video.videoHeight;
-    meta.textContent = w ? `${w}x${h} · ${fps} FPS${ann.audio ? ' · Audio' : ''}` : fallback;
+    meta.textContent = w
+      ? `${w}x${h} · ${fps} FPS${ann.audio ? ' · ' + t('tile.audio') : ''}`
+      : streamKind(ann) === 'camera'
+        ? t('tile.cameraMeta')
+        : fallback;
     if (fps > 0) e.lastFrameAt = Date.now();
     const t = e.video.currentTime;
     if (t !== e.lastMediaTime) {
@@ -1917,9 +2214,7 @@ function renderGrid() {
   const entries = [...state.tiles],
     count = entries.length;
   $('streamCount').textContent = String(count);
-  $('stageHint').textContent = count
-    ? 'Choose a screen. Make yourself comfortable.'
-    : 'A front row for everyone.';
+  $('stageHint').textContent = t(count ? 'room.hintScreens' : 'room.hintEmpty');
   $('empty').classList.toggle('hidden', count > 0);
   grid.classList.toggle('hidden', count === 0);
   if (state.focusedId && !state.tiles.has(state.focusedId)) state.focusedId = null;
@@ -1959,8 +2254,8 @@ function renderGrid() {
     tile.card.classList.toggle('thumbnail', focused && !isMain);
     const button = tile.card.querySelector('.tile-focus');
     button.setAttribute('aria-pressed', String(isMain));
-    button.setAttribute('aria-label', isMain ? 'Return to grid' : 'Focus this stream');
-    button.title = isMain ? 'Return to grid' : 'Focus this stream';
+    button.setAttribute('aria-label', t(isMain ? 'tile.returnToGrid' : 'tile.focus'));
+    button.title = t(isMain ? 'tile.returnToGrid' : 'tile.focus');
   }
   const shown = focused ? 1 : visible.size;
   const columns =
@@ -2020,42 +2315,54 @@ document.addEventListener(
   true,
 );
 function refreshVisibleNames() {
-  for (const [id, tile] of state.tiles) {
-    const ann = state.streams.get(id);
-    if (ann && ann.ownerId !== state.participantId) {
-      const name = streamName(ann);
-      tile.card.querySelector('.tile-name').textContent = name;
-      if (tile.card.classList.contains('idle'))
-        tile.idle.querySelector('.idle-name').textContent = name;
-    } else if (state.share && id === state.share.streamId)
-      tile.card.querySelector('.tile-name').textContent = `${state.name} (you)`;
-  }
+  for (const tile of state.tiles.values()) relabelTile(tile);
 }
 function renderPeople() {
-  const people = activePeople(),
-    owners = new Set([...state.streams.values()].map((s) => s.ownerId));
-  if (state.share) owners.add(state.participantId);
-  const key = people.map((p) => p.id + ':' + p.name + ':' + owners.has(p.id)).join('|');
+  const people = activePeople();
+  const kinds = new Map();
+  const mark = (id, kind) => kinds.set(id, new Set([...(kinds.get(id) || []), kind]));
+  for (const stream of state.streams.values()) mark(stream.ownerId, streamKind(stream));
+  for (const share of outgoing()) mark(state.participantId, share.kind);
+  const describe = (id) => {
+    const set = kinds.get(id);
+    if (!set?.size) return t('people.watching');
+    if (set.has('screen') && set.has('camera')) return t('people.both');
+    return t(set.has('camera') ? 'people.camera' : 'people.sharing');
+  };
+  const key =
+    currentLanguage() +
+    '|' +
+    people.map((p) => p.id + ':' + p.name + ':' + [...(kinds.get(p.id) || [])].join(',')).join('|');
   $('peopleCount').textContent = String(people.length);
   if (key !== state.peopleRenderKey) {
     state.peopleRenderKey = key;
-    $('people').replaceChildren();
-    for (const person of people) {
+    const rows = people.map((person) => {
       const row = document.createElement('div');
       row.className = 'person';
       const you = person.id === state.participantId;
-      row.innerHTML =
-        '<span class="avatar">' +
-        escapeHtml((person.name || '?').slice(0, 1).toUpperCase()) +
-        '</span><span class="person-info"><span class="person-name">' +
-        escapeHtml(person.name) +
-        (you ? ' (you)' : '') +
-        '</span><span class="person-meta">' +
-        (owners.has(person.id) ? 'Sharing a screen' : 'Here to watch') +
-        '</span></span>' +
-        (owners.has(person.id) ? '<span class="badge">LIVE</span>' : '');
-      $('people').appendChild(row);
-    }
+      if (you) row.dataset.self = 'true';
+      const avatar = document.createElement('span');
+      avatar.className = 'avatar';
+      avatar.textContent = (person.name || '?').slice(0, 1).toUpperCase();
+      const info = document.createElement('span');
+      info.className = 'person-info';
+      const name = document.createElement('span');
+      name.className = 'person-name';
+      name.textContent = you ? t('people.you', { name: person.name }) : person.name;
+      const meta = document.createElement('span');
+      meta.className = 'person-meta';
+      meta.textContent = describe(person.id);
+      info.append(name, meta);
+      row.append(avatar, info);
+      if (kinds.get(person.id)?.size) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = t('people.live');
+        row.append(badge);
+      }
+      return row;
+    });
+    $('people').replaceChildren(...rows);
   }
   $('selfAvatar').textContent = (state.name || 'Y').slice(0, 1).toUpperCase();
 }
@@ -2075,11 +2382,13 @@ function renderTileAudio(tile) {
   );
   tile.muteBtn.setAttribute(
     'aria-label',
-    tile.audioBlocked
-      ? 'Enable shared audio'
-      : preference.muted
-        ? 'Unmute shared audio'
-        : 'Mute shared audio',
+    t(
+      tile.audioBlocked
+        ? 'tile.enableAudio'
+        : preference.muted
+          ? 'tile.unmuteAudio'
+          : 'tile.muteAudio',
+    ),
   );
   tile.volumeRange.value = String(Math.round(preference.volume * 100));
   tile.volumeValue.textContent = Math.round(preference.volume * 100) + '%';
@@ -2130,7 +2439,7 @@ function toggleTileAudio(id) {
 function toggleAllAudio() {
   const tiles = [...state.tiles.values()].filter((tile) => tile.audio.srcObject);
   if (!tiles.length) {
-    toast('No watched stream is sharing audio right now.');
+    toast(t('toast.noAudioStreams'));
     return;
   }
   state.audioMuted = !state.audioMuted;
@@ -2153,7 +2462,7 @@ function refreshGlobalAudioButton() {
   $('audioBtn').innerHTML = icon(
     state.audioMuted || state.volume === 0 ? 'speaker-slash' : 'speaker-high',
   );
-  $('audioBtn').title = state.audioMuted ? 'Unmute shared audio master' : 'Mute all shared audio';
+  $('audioBtn').title = t(state.audioMuted ? 'dock.unmuteAll' : 'dock.muteAll');
   $('audioBtn').setAttribute('aria-label', $('audioBtn').title);
 }
 let watchdogRunning = false;
@@ -2222,7 +2531,7 @@ async function checkMediaHealth() {
       reportWatching();
       showIdleTile(ann, true);
       renderGrid();
-      toast(`${streamName(ann)} could not connect. Click Watch stream to retry.`);
+      toast(t('toast.streamFailed', { name: streamName(ann) }));
       continue;
     }
     log(
@@ -2241,7 +2550,7 @@ function applyBudget(budget) {
   const b = state.budget;
   const el = $('budget');
   if (!b) {
-    el.textContent = 'idle';
+    el.textContent = t('budget.idle');
     return;
   }
   const pct = b.percent ?? 0;
@@ -2266,9 +2575,15 @@ function applyBudgetBlock(blocked, budget) {
   $('budgetBanner').classList.toggle('hidden', !blocked);
   if (blocked) {
     $('budgetBanner').textContent = budget.unavailable
-      ? 'Usage protection is temporarily unavailable. Sharing is paused; try again shortly.'
-      : `Bandwidth cap reached: ${budget.usedGb.toFixed(1)} of ${budget.capGb} GB used this billing cycle. Next reset: ${budget.nextResetAt || 'check with the owner'}. New media is paused to protect the account.`;
-    if (state.share) stopShare().catch(() => {});
+      ? t('budget.unavailable')
+      : t('budget.capped', {
+          used: Number(budget.usedGb || 0).toFixed(1),
+          cap: budget.capGb,
+          reset: budget.nextResetAt
+            ? new Date(budget.nextResetAt).toLocaleString(currentLanguage())
+            : t('budget.askOwner'),
+        });
+    stopAllOutgoing().catch(() => {});
   }
   for (const [id, t] of state.tiles) {
     if (!t.card.classList.contains('idle')) continue;
@@ -2313,22 +2628,35 @@ function updateCaptureAvailability() {
     state.demo || (P2P.active && Boolean(P2P.mq)) || state.ws?.readyState === WebSocket.OPEN;
   $('shareBtn').disabled =
     !supported || !ready || state.budgetBlocked || capturePending || state.leaving;
-  $('shareBtn').title = supported
-    ? 'Choose a screen, window, or tab'
-    : 'This browser can watch screens. Use a desktop browser to share.';
-  $('captureHint').textContent = supported
-    ? 'Your screen stays yours until you share.'
-    : 'Watch here. Share from a supported desktop browser.';
+  $('shareBtn').title = t(supported ? 'dock.shareTitle' : 'dock.shareUnsupported');
+  document.documentElement.classList.toggle('no-display-capture', !supported);
+  $('captureHint').textContent = t(supported ? 'dock.hint' : 'dock.hintWatchOnly');
   $('sharingHelp').textContent = !supported
-    ? 'This browser can watch shared screens. To share your own, open this room on a supported desktop browser.'
-    : state.share
-      ? 'Stop sharing to change capture preferences.'
-      : 'Quality preferences apply to the next share. Audio availability depends on your browser.';
+    ? t('settings.helpUnsupported')
+    : t(state.share ? 'settings.helpSharing' : 'settings.helpIdle');
   if (!supported) {
-    $('emptyTitle').textContent = 'Your front row is ready.';
-    $('emptyText').textContent =
-      'Invite someone to share a screen. You can watch here, and share from a supported desktop browser.';
+    $('emptyTitle').textContent = t('room.emptyTitleWatch');
+    $('emptyText').textContent = t('room.emptyTextWatch');
   }
+  const camera = $('cameraBtn');
+  const usable = cameraUsable();
+  camera.disabled = state.camera
+    ? cameraPending
+    : !usable || !ready || state.budgetBlocked || cameraPending || state.leaving;
+  if (!state.camera) {
+    camera.title = !cameraAvailable()
+      ? t('dock.cameraUnsupported')
+      : !usable
+        ? t('dock.cameraServiceOld')
+        : t('dock.cameraStart');
+    camera.setAttribute('aria-label', camera.title);
+  }
+  $('cameraHelp').textContent = !cameraAvailable()
+    ? t('dock.cameraUnsupported')
+    : !usable && !state.demo && state.apiBase
+      ? t('dock.cameraServiceOld')
+      : t('settings.cameraHelp');
+  updateShareAudioToggle();
 }
 async function startShare() {
   if (capturePending || state.share || $('shareBtn').disabled) return;
@@ -2339,7 +2667,7 @@ async function startShare() {
     renderPeople();
   } catch (error) {
     log(error.message, 'error');
-    toast('Couldn’t share your screen. Capture has stopped. Try again.');
+    toast(t('toast.shareFailed'));
     await stopShare();
   } finally {
     capturePending = false;
@@ -2349,12 +2677,12 @@ async function startShare() {
 function applySidebar(hidden) {
   $('room').classList.toggle('no-members', hidden);
   $('membersBtn').setAttribute('aria-expanded', String(!hidden));
-  $('membersBtn').setAttribute('aria-label', hidden ? 'Show people' : 'Hide people');
+  $('membersBtn').setAttribute('aria-label', t(hidden ? 'people.show' : 'people.hide'));
 }
 function showRoomError(message) {
   $('roomError').classList.remove('hidden');
   $('roomErrorMessage').textContent = message;
-  setStatus('Not connected', 'bad');
+  setStatus('status.notConnected', 'bad');
   updateCaptureAvailability();
 }
 function setRoomVisible() {
@@ -2362,12 +2690,8 @@ function setRoomVisible() {
   $('room').classList.remove('hidden');
   $('myName').value = state.name;
   $('displayName').value = state.name;
-  $('roomCode').textContent = state.demo
-    ? 'The preview room'
-    : `Room ${state.roomId.slice(0, 4)} · ${state.roomId.slice(-4)}`;
-  document.title = state.demo
-    ? 'Room preview · SimpleShare'
-    : `${$('roomCode').textContent} · SimpleShare`;
+  if (!state.demo) savedRooms.touch(state.roomId, connMode() === 'p2p');
+  renderRoomTitle();
   $('inviteLink').value = state.demo
     ? location.origin + '/?demo=1'
     : canonicalInvite(location.href, state.roomId, connMode() === 'p2p');
@@ -2382,23 +2706,163 @@ function setRoomVisible() {
   renderGrid();
   updateCaptureAvailability();
 }
-function previewRoom() {
-  state.demo = true;
-  state.participantId = 'preview-you';
-  state.name = 'You';
-  state.roomId = 'preview';
-  state.people = new Map(
-    [
-      { id: 'preview-you', name: 'You' },
-      { id: 'preview-alex', name: 'Alex' },
-      { id: 'preview-jules', name: 'Jules' },
-    ].map((person) => [person.id, person]),
+const roomCodeLabel = (id) => t('room.code', { start: id.slice(0, 4), end: id.slice(-4) });
+function renderRoomTitle() {
+  const direct = connMode() === 'p2p';
+  const saved = state.demo ? null : savedRooms.get(state.roomId, direct);
+  const code = state.demo ? t('room.previewTitle') : roomCodeLabel(state.roomId);
+  $('roomCode').textContent = saved?.name || code;
+  $('roomCode').title = saved ? code : '';
+  $('roomLabel').textContent = t(
+    state.demo
+      ? 'room.sampleLabel'
+      : saved
+        ? direct
+          ? 'room.savedDirectLabel'
+          : 'room.savedLabel'
+        : direct
+          ? 'room.directLabel'
+          : 'room.label',
   );
-  setRoomVisible();
-  $('roomLabel').textContent = 'SAMPLE ROOM';
-  $('previewBanner').classList.remove('hidden');
-  setStatus('Preview', 'ok');
-  $('connMode').disabled = true;
+  document.title = state.demo
+    ? t('room.previewDocTitle')
+    : `${$('roomCode').textContent} · SimpleShare`;
+  const button = $('saveRoomBtn');
+  button.hidden = state.demo || isDesktopApp();
+  button.innerHTML = `<i class="ph ph-${saved ? 'pencil-simple' : 'bookmark-simple'}" aria-hidden="true"></i>`;
+  button.title = t(saved ? 'saveRoom.rename' : 'saveRoom.title');
+  button.setAttribute('aria-label', button.title);
+  button.classList.toggle('saved', Boolean(saved));
+}
+function openSaveRoomDialog() {
+  if (state.demo || !state.roomId) return;
+  const direct = connMode() === 'p2p';
+  const saved = savedRooms.get(state.roomId, direct);
+  $('saveRoomTitle').textContent = t(saved ? 'saveRoom.rename' : 'saveRoom.title');
+  $('saveRoomName').value = saved?.name || '';
+  $('saveRoomName').placeholder = roomCodeLabel(state.roomId);
+  $('saveRoomRemove').hidden = !saved;
+  $('saveRoomError').textContent = '';
+  $('saveRoomDialog').showModal();
+  $('saveRoomName').focus();
+  $('saveRoomName').select();
+}
+function submitSaveRoom(event) {
+  event.preventDefault();
+  const name = cleanDisplayName($('saveRoomName').value, 48) || roomCodeLabel(state.roomId);
+  const result = savedRooms.save({
+    id: state.roomId,
+    direct: connMode() === 'p2p',
+    name,
+  });
+  if (!result) {
+    $('saveRoomError').textContent = t('saveRoom.failed');
+    return;
+  }
+  $('saveRoomDialog').close();
+  renderRoomTitle();
+  toast(t('saveRoom.saved', { name: result.name }));
+}
+function removeSavedRoom() {
+  savedRooms.remove(state.roomId, connMode() === 'p2p');
+  $('saveRoomDialog').close();
+  renderRoomTitle();
+  toast(t('saveRoom.removed'));
+}
+function renderSavedRooms() {
+  const section = $('savedRooms');
+  const list = $('savedRoomsList');
+  const rooms = isDesktopApp() ? [] : savedRooms.list();
+  section.hidden = rooms.length === 0;
+  list.replaceChildren(
+    ...rooms.map((room) => {
+      const item = document.createElement('li');
+      item.className = 'saved-room';
+      const link = document.createElement('a');
+      link.className = 'saved-room-link';
+      link.href = canonicalInvite(location.href, room.id, room.direct);
+      const avatar = document.createElement('span');
+      avatar.className = 'avatar';
+      avatar.textContent = room.name.slice(0, 1).toUpperCase();
+      avatar.setAttribute('aria-hidden', 'true');
+      const text = document.createElement('span');
+      text.className = 'saved-room-text';
+      const name = document.createElement('strong');
+      name.textContent = room.name;
+      const meta = document.createElement('small');
+      meta.textContent = [
+        room.direct ? t('saved.direct') : roomCodeLabel(room.id),
+        room.lastOpenedAt ? t('saved.opened', { when: relativeTime(room.lastOpenedAt) }) : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      text.append(name, meta);
+      link.append(avatar, text);
+      const actions = document.createElement('span');
+      actions.className = 'saved-room-actions';
+      const rename = document.createElement('button');
+      rename.type = 'button';
+      rename.className = 'icon-btn';
+      rename.innerHTML = '<i class="ph ph-pencil-simple" aria-hidden="true"></i>';
+      rename.setAttribute('aria-label', t('saved.renameNamed', { name: room.name }));
+      rename.title = t('saveRoom.rename');
+      rename.addEventListener('click', () => startInlineRename(item, room));
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'icon-btn';
+      remove.innerHTML = '<i class="ph ph-trash" aria-hidden="true"></i>';
+      remove.setAttribute('aria-label', t('saved.removeNamed', { name: room.name }));
+      remove.title = t('saved.remove');
+      remove.addEventListener('click', () => {
+        if (remove.dataset.confirm !== 'true') {
+          remove.dataset.confirm = 'true';
+          remove.classList.add('confirm');
+          remove.innerHTML = '';
+          remove.textContent = t('saved.confirmRemove');
+          setTimeout(() => {
+            if (!remove.isConnected) return;
+            delete remove.dataset.confirm;
+            remove.classList.remove('confirm');
+            remove.innerHTML = '<i class="ph ph-trash" aria-hidden="true"></i>';
+          }, 4000);
+          return;
+        }
+        savedRooms.remove(room.id, room.direct);
+        renderSavedRooms();
+        toast(t('saveRoom.removed'));
+      });
+      actions.append(rename, remove);
+      item.append(link, actions);
+      return item;
+    }),
+  );
+}
+function startInlineRename(item, room) {
+  const input = document.createElement('input');
+  input.className = 'saved-room-input';
+  input.maxLength = 48;
+  input.value = room.name;
+  input.setAttribute('aria-label', t('saveRoom.name'));
+  item.replaceChildren(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (commit) => {
+    if (done) return;
+    done = true;
+    if (commit) {
+      const name = cleanDisplayName(input.value, 48);
+      if (name) savedRooms.save({ ...room, name });
+    }
+    renderSavedRooms();
+  };
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') finish(true);
+    if (event.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+function drawPreviewArt() {
   const canvas = document.createElement('canvas');
   canvas.width = 1280;
   canvas.height = 720;
@@ -2425,35 +2889,54 @@ function previewRoom() {
   ctx.fill();
   ctx.fillStyle = '#faf0d9';
   ctx.font = '52px Georgia';
-  ctx.fillText('same screen.', 96, 322);
+  ctx.fillText(t('demo.art1'), 96, 322);
   ctx.font = 'italic 66px Georgia';
-  ctx.fillText('good company.', 96, 404);
+  ctx.fillText(t('demo.art2'), 96, 404);
   ctx.font = '16px sans-serif';
-  ctx.fillText('ILLUSTRATION · ROOM PREVIEW', 96, 650);
+  ctx.fillText(t('demo.art3'), 96, 650);
+  return canvas.toDataURL();
+}
+function previewRoom() {
+  state.demo = true;
+  state.participantId = 'preview-you';
+  state.name = t('demo.you');
+  state.roomId = 'preview';
+  state.people = new Map(
+    [
+      { id: 'preview-you', name: state.name },
+      { id: 'preview-alex', name: 'Alex' },
+      { id: 'preview-jules', name: 'Jules' },
+    ].map((person) => [person.id, person]),
+  );
+  setRoomVisible();
+  $('previewBanner').classList.remove('hidden');
+  setStatus('status.preview', 'ok');
+  $('connMode').disabled = true;
   const ann = {
     id: 'preview-art',
     ownerId: 'preview-alex',
-    ownerName: 'Alex · Sample screen',
+    ownerName: 'Alex',
     profile: '720p30',
     audio: false,
   };
   state.streams.set(ann.id, ann);
   const tile = ensureTile(ann);
-  tile.video.poster = canvas.toDataURL();
-  tile.card.querySelector('.tile-name').textContent = 'Alex · Sample screen';
-  tile.card.querySelector('.tile-meta').textContent = 'Illustration';
+  tile.fixedLabel = 'demo.sampleScreen';
+  tile.video.poster = drawPreviewArt();
+  relabelTile(tile, ann);
+  tile.card.querySelector('.tile-meta').textContent = t('demo.illustration');
   tile.audioBtn.classList.add('hidden');
   tile.volumeWrap.classList.add('hidden');
   tile.card.querySelector('.tile-stop').classList.add('hidden');
   renderPeople();
   renderGrid();
-  $('budget').textContent = 'Preview · No network connection';
+  $('budget').textContent = t('budget.preview');
 }
 async function boot() {
   if (booting) return;
   booting = true;
   const params = new URLSearchParams(location.search);
-  log('SimpleShare frontend 6.2.2 loaded');
+  log('SimpleShare frontend 6.3.0 loaded');
   try {
     if (params.get('demo') === '1' && !params.has('room')) {
       previewRoom();
@@ -2471,15 +2954,17 @@ async function boot() {
     }
     const room = params.get('room');
     if (!ROOM_RE.test(room || '')) {
-      toast('That room link isn’t valid. Paste a new invite below.');
+      toast(t('toast.invalidRoom'));
       $('roomLink').focus();
       return;
     }
     state.roomId = room;
-    state.name = storage.get('simpleshare-name') || `Guest ${randomId(1).toUpperCase()}`;
+    state.name =
+      cleanDisplayName(storage.get('simpleshare-name')) ||
+      `${t('common.guest')} ${randomId(1).toUpperCase()}`;
     setRoomVisible();
     $('roomError').classList.add('hidden');
-    setStatus('Connecting…', 'warn');
+    setStatus('status.connecting', 'warn');
     if (params.get('debug') === '1') {
       setLogLevel('debug');
       openLog();
@@ -2497,7 +2982,7 @@ async function boot() {
         updateCaptureAvailability();
       } catch (error) {
         p2pShutdown();
-        showRoomError('Direct signaling couldn’t connect. Try again, or create a Cloudflare room.');
+        showRoomError(t('error.direct'));
         log(error.message, 'error');
       }
       return;
@@ -2508,14 +2993,12 @@ async function boot() {
       if (!response.ok) throw new Error('config');
       config = await response.json();
     } catch {
-      showRoomError('The app configuration couldn’t load. Check your connection and try again.');
+      showRoomError(t('error.config'));
       return;
     }
     state.apiBase = normalizeBase(config.roomApiUrl);
     if (!state.apiBase) {
-      showRoomError(
-        'This deployment needs a room service. The owner can set ROOM_API_URL. You can also try a direct room and send its new link to everyone.',
-      );
+      showRoomError(t('error.noService'));
       return;
     }
     announcements.start(state.apiBase);
@@ -2523,7 +3006,12 @@ async function boot() {
     try {
       const health = await apiCall('/health');
       if (!health.realtimeConfigured)
-        throw new Error('The room service needs Cloudflare Realtime credentials.');
+        throw Object.assign(new Error(t('error.noRealtime')), { localized: true });
+      state.cameraSupported =
+        Array.isArray(health.streamKinds) && health.streamKinds.includes('camera');
+      if (!state.cameraSupported)
+        log('this room service predates camera streams; camera sharing is disabled', 'warn');
+      updateCaptureAvailability();
       await joinRoom();
       renderPeople();
       renderGrid();
@@ -2540,13 +3028,19 @@ async function boot() {
       log(error.message, 'error');
       showRoomError(
         error.status === 409
-          ? 'This room has 10 people already. Ask someone to leave, or create a new room.'
-          : error.message || 'Couldn’t connect. Check your connection and try again.',
+          ? t('error.full')
+          : error.status === 429
+            ? t('error.rateLimited')
+            : error.localized
+              ? error.message
+              : error.message
+                ? t('error.connectDetail', { detail: String(error.message).slice(0, 160) })
+                : t('error.connect'),
       );
     }
   } catch (error) {
     log(error.message, 'error');
-    showRoomError('Something interrupted the room. Try again.');
+    showRoomError(t('error.interrupted'));
   } finally {
     booting = false;
     updateCaptureAvailability();
@@ -2557,13 +3051,13 @@ function createRoom() {
 }
 async function copyInvite() {
   if (state.demo) {
-    toast('This is a preview. Create a room to invite your people.');
+    toast(t('toast.previewInvite'));
     return;
   }
   try {
     if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
     await navigator.clipboard.writeText($('inviteLink').value);
-    toast('Invite link copied. Bring your people.');
+    toast(t('toast.inviteCopied'));
   } catch {
     const panel = $('settingsPanel');
     if (!panel.open) panel.showModal();
@@ -2571,14 +3065,11 @@ async function copyInvite() {
     details.open = true;
     $('inviteLink').focus();
     $('inviteLink').select();
-    toast('Couldn’t copy automatically. Your invite is selected in settings; copy it there.');
+    toast(t('toast.copyFallback'));
   }
 }
 function commitName(raw) {
-  const name = String(raw || '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .slice(0, 28);
+  const name = cleanDisplayName(raw);
   if (!name) {
     $('myName').value = state.name;
     $('displayName').value = state.name;
@@ -2593,8 +3084,7 @@ function commitName(raw) {
   if (state.ws?.readyState === WebSocket.OPEN)
     state.ws.send(JSON.stringify({ type: 'rename', name }));
   if (P2P.active) p2pHello().catch(() => {});
-  if (state.share && state.reannounce && !state.demo && !P2P.active)
-    state.reannounce().catch((error) => log(error.message, 'warn'));
+  if (!state.demo && !P2P.active) reannounceAll();
   renderPeople();
   refreshVisibleNames();
 }
@@ -2603,7 +3093,7 @@ function clearRoomTimers() {
   announcements.stop();
   clearTimeout(state.pcRecoverTimer);
   clearTimeout(scheduleImmediateSync._t);
-  clearTimeout(announceTimer);
+  for (const share of outgoing()) clearTimeout(share.announceTimer);
   for (const timer of ['pollTimer', 'watchdogTimer', 'budgetTimer']) {
     clearInterval(state[timer]);
     state[timer] = null;
@@ -2623,8 +3113,8 @@ async function leaveRoom() {
   state.leaving = true;
   clearRoomTimers();
   notifyLeave();
-  // Capture stops synchronously at the beginning of stopShare, before any network call.
-  await Promise.race([stopShare(), new Promise((resolve) => setTimeout(resolve, 1000))]);
+  // Capture stops synchronously at the beginning of stopOutgoing, before any network call.
+  await Promise.race([stopAllOutgoing(), new Promise((resolve) => setTimeout(resolve, 1000))]);
   if (P2P.active) p2pShutdown();
   for (const id of [...state.subs.keys()]) await teardownSubscription(id);
   try {
@@ -2643,7 +3133,7 @@ $('joinForm').addEventListener('submit', (event) => {
     $('roomLink').removeAttribute('aria-invalid');
     location.href = canonicalInvite(location.href, invite.room, invite.direct);
   } catch (error) {
-    $('joinError').textContent = error.message;
+    $('joinError').textContent = t(`join.${error.code || 'format'}`);
     $('roomLink').setAttribute('aria-invalid', 'true');
     $('roomLink').focus();
   }
@@ -2699,6 +3189,25 @@ $('membersCloseBtn').addEventListener('click', () => {
   $('membersBtn').focus();
 });
 $('audioBtn').addEventListener('click', toggleAllAudio);
+$('cameraBtn').addEventListener('click', () =>
+  toggleCamera().catch((error) => log(error.message, 'warn')),
+);
+$('withAudio').addEventListener('change', changeShareAudio);
+$('cameraSource').addEventListener('change', async (event) => {
+  storage.set('simpleshare-camera', event.target.value);
+  if (!state.camera) return;
+  // Switching device restarts only the camera stream; the screen share is unaffected.
+  await stopCamera();
+  await toggleCamera();
+});
+$('saveRoomBtn').addEventListener('click', openSaveRoomDialog);
+$('saveRoomForm').addEventListener('submit', submitSaveRoom);
+$('saveRoomRemove').addEventListener('click', removeSavedRoom);
+for (const id of ['saveRoomCancel', 'saveRoomCloseBtn'])
+  $(id).addEventListener('click', () => $('saveRoomDialog').close());
+$('saveRoomDialog').addEventListener('close', () => {
+  if (!$('room').classList.contains('hidden')) $('saveRoomBtn').focus({ preventScroll: true });
+});
 $('leaveDockBtn').addEventListener('click', () => leaveRoom());
 for (const id of ['copyBtn', 'copyBtnSettings', 'emptyInviteBtn', 'sidebarInviteBtn'])
   $(id).addEventListener('click', copyInvite);
@@ -2723,9 +3232,9 @@ $('sfxToggle').addEventListener('change', (event) => {
 });
 $('connMode').addEventListener('change', (event) => {
   if (state.demo) return;
-  if (state.share) {
+  if (outgoing().length) {
     event.target.value = connMode();
-    toast('Stop sharing before changing the connection.');
+    toast(t('toast.stopBeforeMode'));
     return;
   }
   location.href = canonicalInvite(location.href, state.roomId, event.target.value === 'p2p');
@@ -2758,7 +3267,7 @@ window.addEventListener('keydown', (event) => {
 });
 window.addEventListener('offline', () => {
   if (state.demo) return;
-  setStatus('Offline', 'bad');
+  setStatus('status.offline', 'bad');
   updateCaptureAvailability();
 });
 function wakeRoom(reason) {
@@ -2801,7 +3310,7 @@ window.addEventListener('pagehide', (event) => {
   clearRoomTimers();
   notifyLeave();
   if (P2P.active) p2pShutdown();
-  state.share?.media.getTracks().forEach((track) => track.stop());
+  for (const share of outgoing()) share.media.getTracks().forEach((track) => track.stop());
   try {
     state.ws?.close();
   } catch {}
@@ -2812,4 +3321,44 @@ window.addEventListener('pageshow', (event) => {
   state.reconnectAttempts = 0;
   wakeRoom('restored');
 });
+// Re-render everything that was produced from translated strings.
+function relocalize() {
+  applyTranslations(document);
+  setStatus(state.statusKey, state.statusTone);
+  renderConnModeNote();
+  renderSelfStatus();
+  if (state.share) setSharingUi(true);
+  else setSharingUi(false);
+  setCameraUi(Boolean(state.camera));
+  updateCaptureAvailability();
+  refreshGlobalAudioButton();
+  applySidebar($('room').classList.contains('no-members'));
+  state.peopleRenderKey = '';
+  renderPeople();
+  refreshVisibleNames();
+  renderGrid();
+  if (!$('room').classList.contains('hidden')) renderRoomTitle();
+  if (state.demo) {
+    const tile = state.tiles.get('preview-art');
+    if (tile) {
+      tile.video.poster = drawPreviewArt();
+      tile.card.querySelector('.tile-meta').textContent = t('demo.illustration');
+    }
+    $('budget').textContent = t('budget.preview');
+  } else if (P2P.active) $('budget').textContent = t('budget.direct');
+  else applyBudget(null);
+  renderSavedRooms();
+  refreshCameraList().catch(() => {});
+}
+onLanguageChange(relocalize);
+applyTranslations(document);
+renderSavedRooms();
+setCameraUi(false);
+updateShareAudioToggle();
+refreshCameraList().catch(() => {});
+// The Windows app suggestion appears on the landing page only, never over room controls.
+{
+  const params = new URLSearchParams(location.search);
+  if (!params.has('room') && params.get('demo') !== '1') setupDesktopAppCard(storage);
+}
 boot();

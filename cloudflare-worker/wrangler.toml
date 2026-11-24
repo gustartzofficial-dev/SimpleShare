@@ -6,8 +6,10 @@ compatibility_date = "2026-08-18"
 MONTHLY_EGRESS_CAP_GB = "900"
 # UTC day of month; the owner console can override this after deployment.
 BILLING_RESET_DAY = "1"
-# Set your exact frontend origin(s), comma-separated, before production use.
-# ALLOWED_ORIGINS = "https://your-app.vercel.app"
+# Exact frontend origins allowed to call this Worker from a browser, comma-separated, without
+# paths or trailing slashes. Add any custom domain or intentional preview origin here.
+# The loopback entries keep `npm run dev` working against this Worker.
+ALLOWED_ORIGINS = "https://simple-share-hazel.vercel.app,http://127.0.0.1:4173,http://localhost:4173"
 # Public fallback relay is opt-in for Cloudflare rooms; prefer your own TURN.
 FALLBACK_TURN_DISABLED = "1"
 

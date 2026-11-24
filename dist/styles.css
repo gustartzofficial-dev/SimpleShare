@@ -773,7 +773,7 @@ i.ph {
   align-items: center;
   gap: 9px;
 }
-.stage-heading h2 span {
+.stage-heading h2 #streamCount {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   padding: 3px 6px;
@@ -2359,6 +2359,329 @@ output {
   }
 }
 
+/* 6.3 — language, saved rooms, camera, share-audio toggle, Windows app card */
+.language-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  margin-left: auto;
+}
+.home-footer {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.language-picker i.ph {
+  font-size: 17px;
+}
+.language-select {
+  padding: 8px 28px 8px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  background-color: transparent;
+  max-width: 170px;
+}
+.saved-rooms {
+  border-top: 1px solid var(--line);
+  padding: 40px 0 44px;
+}
+.saved-rooms-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 22px;
+}
+.saved-rooms-head h2 {
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  margin-top: 10px;
+}
+.saved-rooms-note {
+  font-size: 12px;
+  color: var(--muted);
+  max-width: 320px;
+  text-align: right;
+}
+.saved-rooms-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.saved-room {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 70px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.saved-room:hover,
+.saved-room:focus-within {
+  border-color: var(--accent);
+}
+.saved-room-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  border-radius: 6px;
+}
+.saved-room-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.saved-room-text strong {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.saved-room-text small {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.saved-room-actions {
+  display: flex;
+  align-items: center;
+}
+.saved-room-actions .icon-btn {
+  width: 38px;
+  min-height: 38px;
+  color: var(--muted);
+}
+.saved-room-actions .icon-btn:hover {
+  color: var(--ink);
+}
+.saved-room-actions .icon-btn.confirm {
+  width: auto;
+  padding: 8px 10px;
+  font-size: 11px;
+  color: #b03c30;
+}
+.saved-room-input {
+  flex: 1;
+  font-size: 13px;
+  padding: 10px 12px;
+}
+.room-name-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.small-icon-btn {
+  width: 32px;
+  min-height: 32px;
+  padding: 6px;
+  color: var(--muted);
+}
+.small-icon-btn i.ph {
+  font-size: 16px;
+}
+.small-icon-btn.saved {
+  color: var(--accent);
+}
+.room-title h1 {
+  margin-top: 0;
+}
+.room-name-row h1 {
+  margin-top: 5px;
+}
+.dock-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background 0.18s,
+    border-color 0.18s,
+    color 0.18s;
+}
+.dock-toggle:hover:not(:disabled):not(.disabled) {
+  background: var(--tint);
+}
+.dock-toggle.on {
+  border-color: var(--olive);
+  color: var(--olive);
+}
+#cameraBtn.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--paper);
+}
+.dock-toggle.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* The checkbox stays in the accessibility tree and keyboard order; its label is the visual. */
+.dock-check {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.dock-toggle:has(.dock-check:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+.no-display-capture #shareAudioToggle {
+  display: none;
+}
+.tile.local.camera video {
+  transform: scaleX(-1);
+}
+.save-room-dialog {
+  width: min(420px, calc(100% - 28px));
+}
+.save-room-dialog .settings-scroll > label {
+  font-size: 12px;
+}
+.save-room-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+}
+.save-room-actions .primary,
+.save-room-actions .secondary {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.save-room-actions .danger-link {
+  margin-right: auto;
+  font-size: 12px;
+  color: #b03c30;
+}
+[data-theme='dark'] .save-room-actions .danger-link,
+[data-theme='dark'] .saved-room-actions .icon-btn.confirm {
+  color: #f6a398;
+}
+.language-row {
+  margin-top: 18px;
+}
+.app-card {
+  border-left-color: var(--olive);
+}
+.app-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--olive);
+}
+.app-card-icon i.ph {
+  font-size: 22px;
+}
+.app-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 14px;
+}
+.app-card-actions .primary {
+  min-height: 40px;
+  padding: 9px 14px;
+  font-size: 12px;
+}
+.app-card-actions .primary i.ph {
+  font-size: 17px;
+}
+.app-card-actions .text-link {
+  min-height: 40px;
+  font-size: 12px;
+}
+@media (max-width: 1100px) {
+  .dock-toggle {
+    padding: 11px 12px;
+  }
+}
+@media (max-width: 900px) {
+  .saved-rooms-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .saved-rooms-note {
+    text-align: left;
+  }
+}
+@media (max-width: 767px) {
+  .dock-toggle {
+    width: 44px;
+    padding: 10px;
+  }
+  .dock-toggle-label {
+    display: none;
+  }
+  .room-name-row h1 {
+    margin-top: 0;
+  }
+  .home-footer .language-picker {
+    margin-left: 0;
+  }
+  .saved-rooms {
+    padding: 30px 0 34px;
+  }
+  .saved-rooms-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  .dock-controls #shareBtn span,
+  .dock-controls #stopBtn span {
+    display: none;
+  }
+  .dock-controls #shareBtn,
+  .dock-controls #stopBtn {
+    padding: 12px 14px;
+  }
+  .dock-controls {
+    gap: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock-toggle {
+    transition: none;
+  }
+}
+
 .ph{display:inline-block;width:1em;height:1em;background:currentColor;vertical-align:-.125em;mask-size:contain;mask-repeat:no-repeat;mask-position:center}
 .ph-speaker-high{mask-image:url("/icons/speaker-high.svg")}
 .ph-speaker-slash{mask-image:url("/icons/speaker-slash.svg")}
@@ -2368,6 +2691,13 @@ output {
 .ph-corners-out{mask-image:url("/icons/corners-out.svg")}
 .ph-sun{mask-image:url("/icons/sun.svg")}
 .ph-moon{mask-image:url("/icons/moon.svg")}
+.ph-video-camera{mask-image:url("/icons/video-camera.svg")}
+.ph-video-camera-slash{mask-image:url("/icons/video-camera-slash.svg")}
+.ph-waveform{mask-image:url("/icons/waveform.svg")}
+.ph-waveform-slash{mask-image:url("/icons/waveform-slash.svg")}
+.ph-bookmark-simple{mask-image:url("/icons/bookmark-simple.svg")}
+.ph-pencil-simple{mask-image:url("/icons/pencil-simple.svg")}
+.ph-trash{mask-image:url("/icons/trash.svg")}
 .ph-arrow-up-right{mask-image:url("/icons/arrow-up-right.svg")}
 .ph-arrow-right{mask-image:url("/icons/arrow-right.svg")}
 .ph-link{mask-image:url("/icons/link.svg")}
@@ -2375,6 +2705,7 @@ output {
 .ph-monitor-arrow-up{mask-image:url("/icons/monitor-arrow-up.svg")}
 .ph-cursor{mask-image:url("/icons/cursor.svg")}
 .ph-device-mobile{mask-image:url("/icons/device-mobile.svg")}
+.ph-translate{mask-image:url("/icons/translate.svg")}
 .ph-sliders-horizontal{mask-image:url("/icons/sliders-horizontal.svg")}
 .ph-eye{mask-image:url("/icons/eye.svg")}
 .ph-monitor{mask-image:url("/icons/monitor.svg")}
@@ -2383,3 +2714,5 @@ output {
 .ph-sign-out{mask-image:url("/icons/sign-out.svg")}
 .ph-pulse{mask-image:url("/icons/pulse.svg")}
 .ph-copy{mask-image:url("/icons/copy.svg")}
+.ph-windows-logo{mask-image:url("/icons/windows-logo.svg")}
+.ph-download-simple{mask-image:url("/icons/download-simple.svg")}

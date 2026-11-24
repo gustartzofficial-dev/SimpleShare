@@ -1,4 +1,4 @@
-import { cp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, rm, readFile, readdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 const root = new URL('../', import.meta.url);
@@ -23,10 +23,21 @@ const iconNames = new Set([
   'corners-out',
   'sun',
   'moon',
+  // Icons chosen at runtime (state toggles) that never appear as a literal ph-* class.
+  'video-camera',
+  'video-camera-slash',
+  'waveform',
+  'waveform-slash',
+  'bookmark-simple',
+  'pencil-simple',
+  'trash',
 ]);
-for (const file of ['public/index.html', 'public/app.js', 'public/lib/ui.js'])
+const iconSources = ['public/index.html', 'public/app.js'];
+for (const name of await readdir(new URL('public/lib/', root)))
+  if (name.endsWith('.js')) iconSources.push('public/lib/' + name);
+for (const file of iconSources)
   for (const match of (await readFile(new URL(file, root), 'utf8')).matchAll(/ph-([a-z-]+)/g))
-    iconNames.add(match[1]);
+    if (!['fill', 'bold'].includes(match[1])) iconNames.add(match[1]);
 await mkdir(new URL('icons/', dist), { recursive: true });
 let iconCss =
   '\n.ph{display:inline-block;width:1em;height:1em;background:currentColor;vertical-align:-.125em;mask-size:contain;mask-repeat:no-repeat;mask-position:center}\n';

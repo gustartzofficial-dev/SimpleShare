@@ -51,7 +51,9 @@ function fixture() {
     ALLOWED_ORIGINS: 'https://app.example',
     BUDGET: {
       idFromName: (name) => name,
-      get: () => ({ fetch: (input, init) => budget.fetch(new Request(input, init)) }),
+      get: () => ({
+        fetch: (input, init) => budget.fetch(new Request(input, init)),
+      }),
     },
   };
   const room = new RoomHub(ctx, env);
@@ -73,11 +75,19 @@ const request = (path, body, method = 'POST', headers = {}) =>
 const join = async (room, name = 'Guest') => (await room.fetch(request('/join', { name }))).json();
 const register = async (room, person, sessionId) =>
   room.fetch(request('/register-session', { ...person, sessionId }));
-const announce = async (room, person, id, sessionId) =>
+const screenId = (person) => person.participantId + '-share';
+const cameraId = (person) => person.participantId + '-camera';
+const announce = async (room, person, id, sessionId, extra = {}) =>
   room.fetch(
     request('/stream-upsert', {
       ...person,
-      stream: { id, sessionId, videoTrackName: 'video', profile: '720p60' },
+      stream: {
+        id,
+        sessionId,
+        videoTrackName: 'video',
+        profile: '720p60',
+        ...extra,
+      },
     }),
   );
 
@@ -141,24 +151,153 @@ test('one participant cannot overwrite another screen or publish from their sess
     b = await join(room, 'B');
   await register(room, a, 'session-a');
   await register(room, b, 'session-b');
-  assert.equal((await announce(room, a, 'shared-id', 'session-a')).status, 200);
-  assert.equal((await announce(room, b, 'shared-id', 'session-b')).status, 403);
-  assert.equal((await announce(room, b, 'different-id', 'session-a')).status, 403);
-  assert.equal((await room.getState()).streams['shared-id'].ownerId, a.participantId);
+  assert.equal((await announce(room, a, screenId(a), 'session-a')).status, 200);
+  // Another participant can neither reuse that id nor announce from someone else's session.
+  assert.equal((await announce(room, b, screenId(a), 'session-b')).status, 400);
+  assert.equal((await announce(room, b, screenId(b), 'session-a')).status, 403);
+  assert.equal((await room.getState()).streams[screenId(a)].ownerId, a.participantId);
 });
-test('one screen per participant evicts obsolete announcements', async () => {
+test('stream ids are derived from the owner so ids cannot be squatted', async () => {
+  const { room } = fixture();
+  const a = await join(room, 'A'),
+    b = await join(room, 'B');
+  await register(room, b, 'session-b');
+  // B tries to pre-claim A's future screen and camera ids.
+  assert.equal((await announce(room, b, screenId(a), 'session-b')).status, 400);
+  assert.equal((await announce(room, b, cameraId(a), 'session-b', { kind: 'camera' })).status, 400);
+  assert.equal((await announce(room, b, 'arbitrary', 'session-b')).status, 400);
+  assert.deepEqual(Object.keys((await room.getState()).streams), []);
+  await register(room, a, 'session-a');
+  assert.equal((await announce(room, a, screenId(a), 'session-a')).status, 200);
+});
+test('a participant can publish one screen and one camera at the same time', async () => {
   const { room } = fixture();
   const a = await join(room);
   await register(room, a, 'session-a');
-  await announce(room, a, 'first', 'session-a');
-  await announce(room, a, 'second', 'session-a');
-  assert.deepEqual(Object.keys((await room.getState()).streams), ['second']);
+  assert.equal((await announce(room, a, screenId(a), 'session-a')).status, 200);
+  assert.equal(
+    (
+      await announce(room, a, cameraId(a), 'session-a', {
+        kind: 'camera',
+        audioTrackName: 'mic',
+        audio: true,
+        profile: '1080p60',
+      })
+    ).status,
+    200,
+  );
+  const streams = (await room.getState()).streams;
+  assert.deepEqual(Object.keys(streams).sort(), [cameraId(a), screenId(a)].sort());
+  assert.equal(streams[cameraId(a)].kind, 'camera');
+  // Cameras never carry audio and are estimated at the lightest profile.
+  assert.equal(streams[cameraId(a)].audioTrackName, null);
+  assert.equal(streams[cameraId(a)].audio, false);
+  assert.equal(streams[cameraId(a)].profile, '720p30');
+  assert.equal(streams[screenId(a)].kind, 'screen');
+  // A camera id cannot be announced as a screen.
+  assert.equal((await announce(room, a, cameraId(a), 'session-a')).status, 400);
+});
+test('legacy announcements of the same kind are replaced', async () => {
+  const { room } = fixture();
+  const a = await join(room);
+  await register(room, a, 'session-a');
+  const state = await room.getState();
+  state.streams.legacy = {
+    id: 'legacy',
+    ownerId: a.participantId,
+    sessionId: 'session-a',
+  };
+  await room.putState(state);
+  await announce(room, a, cameraId(a), 'session-a', { kind: 'camera' });
+  assert.ok((await room.getState()).streams.legacy, 'a camera does not replace a screen');
+  await announce(room, a, screenId(a), 'session-a');
+  assert.deepEqual(
+    Object.keys((await room.getState()).streams).sort(),
+    [cameraId(a), screenId(a)].sort(),
+  );
+});
+test('stream fields are validated before they are stored', async () => {
+  const { room } = fixture();
+  const a = await join(room);
+  await register(room, a, 'session-a');
+  assert.equal(
+    (
+      await announce(room, a, screenId(a), 'session-a', {
+        videoTrackName: '<img src=x>',
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await announce(room, a, screenId(a), 'session-a', {
+        videoTrackName: 'v'.repeat(500),
+      })
+    ).status,
+    400,
+  );
+  assert.equal((await register(room, a, '../../escape')).status, 400);
+  await announce(room, a, screenId(a), 'session-a', {
+    audioTrackName: 'bad name',
+    audio: true,
+  });
+  const stream = (await room.getState()).streams[screenId(a)];
+  assert.equal(stream.audioTrackName, null);
+  assert.equal(stream.audio, false);
+});
+test('names lose control and bidirectional override characters', async () => {
+  const { room } = fixture();
+  const person = await join(room, 'Ev\u202eil\u0000 \u200bName');
+  const state = await room.getState();
+  assert.equal(state.participants[person.participantId].name, 'Evil Name');
+});
+test('tokens are compared exactly', async () => {
+  const { room } = fixture();
+  const a = await join(room);
+  for (const token of ['', a.token.slice(0, -1), a.token + 'x', a.token.toUpperCase()]) {
+    const result = await room
+      .fetch(request('/auth', { participantId: a.participantId, token }))
+      .then((r) => r.json());
+    assert.equal(result.ok, token === a.token);
+  }
+});
+test('socket messages beyond the burst limit are dropped, then the socket is closed', async () => {
+  const { room } = fixture();
+  const a = await join(room);
+  let closed = null;
+  const ws = {
+    deserializeAttachment: () => ({ participantId: a.participantId }),
+    send() {},
+    close: (code) => (closed = code),
+  };
+  for (let i = 0; i < 60; i++)
+    await room.webSocketMessage(ws, JSON.stringify({ type: 'rename', name: 'N' + i }));
+  assert.equal((await room.getState()).participants[a.participantId].name, 'N59');
+  await room.webSocketMessage(ws, JSON.stringify({ type: 'rename', name: 'dropped' }));
+  assert.equal((await room.getState()).participants[a.participantId].name, 'N59');
+  for (let i = 0; i < 130 && closed === null; i++)
+    await room.webSocketMessage(ws, JSON.stringify({ type: 'rename', name: 'x' }));
+  assert.equal(closed, 1008);
+});
+test('pings are never rate limited', async () => {
+  const { room } = fixture();
+  const a = await join(room);
+  let pongs = 0;
+  const ws = {
+    deserializeAttachment: () => ({ participantId: a.participantId }),
+    send: (raw) => {
+      if (JSON.parse(raw).type === 'pong') pongs += 1;
+    },
+    close() {},
+  };
+  for (let i = 0; i < 300; i++) await room.webSocketMessage(ws, JSON.stringify({ type: 'ping' }));
+  assert.equal(pongs, 300);
 });
 test('leave immediately removes participant, streams, and session permissions', async () => {
   const { room } = fixture();
   const a = await join(room);
   await register(room, a, 'session-a');
-  await announce(room, a, 'screen', 'session-a');
+  await announce(room, a, screenId(a), 'session-a');
   assert.equal((await room.fetch(request('/leave', a))).status, 200);
   const state = await room.getState();
   assert.equal(Object.keys(state.participants).length, 0);
@@ -203,7 +342,7 @@ test('accounting counts potential viewers without trusting client Watch reports'
   const a = await join(room),
     b = await join(room);
   await register(room, a, 'session');
-  await announce(room, a, 'screen', 'session');
+  await announce(room, a, screenId(a), 'session');
   const state = await room.getState();
   state.lastAccountedAt = Date.now() - 30000;
   await room.accountEgress(state);
@@ -216,7 +355,7 @@ test('failed accounting preserves pending bytes and reports a blocked meter', as
   const a = await join(room);
   await join(room);
   await register(room, a, 'session');
-  await announce(room, a, 'screen', 'session');
+  await announce(room, a, screenId(a), 'session');
   env.BUDGET.get = () => ({
     fetch: async () => {
       throw new Error('Unavailable');
@@ -268,7 +407,9 @@ test('CORS restricts origins, including preflight', async () => {
       403,
     );
   const valid = await worker.fetch(
-    new Request('https://worker/health', { headers: { origin: 'https://app.example' } }),
+    new Request('https://worker/health', {
+      headers: { origin: 'https://app.example' },
+    }),
     env,
   );
   assert.equal(valid.status, 200);
@@ -288,7 +429,10 @@ test('invalid and oversized JSON is rejected at the API boundary', async () => {
   assert.equal(
     (
       await worker.fetch(
-        new Request(url, { method: 'POST', body: JSON.stringify({ name: 'a'.repeat(70000) }) }),
+        new Request(url, {
+          method: 'POST',
+          body: JSON.stringify({ name: 'a'.repeat(70000) }),
+        }),
         env,
       )
     ).status,
@@ -378,7 +522,9 @@ test('invalid TURN key preserves STUN discovery and reports the configuration er
   env.CF_TURN_APP_TOKEN = 'test-turn-token';
   const original = globalThis.fetch;
   globalThis.fetch = async () =>
-    new Response(JSON.stringify({ error: 'cannot find specified key' }), { status: 404 });
+    new Response(JSON.stringify({ error: 'cannot find specified key' }), {
+      status: 404,
+    });
   try {
     const response = await worker.fetch(
       new Request('https://worker/partytracks/generate-ice-servers', {
@@ -416,13 +562,13 @@ test('an advertised publisher cannot be released until its announcement is repla
   const { room } = fixture();
   const a = await join(room);
   await register(room, a, 'old');
-  await announce(room, a, 'screen', 'old');
+  await announce(room, a, screenId(a), 'old');
   assert.equal(
     (await room.fetch(request('/release-session', { ...a, sessionId: 'old' }))).status,
     409,
   );
   await register(room, a, 'new');
-  await announce(room, a, 'screen', 'new');
+  await announce(room, a, screenId(a), 'new');
   const rev = (await room.getState()).rev;
   assert.equal(
     (await room.fetch(request('/release-session', { ...a, sessionId: 'old' }))).status,
@@ -623,4 +769,26 @@ test('both session creation proxies omit empty upstream JSON and preserve explic
   } finally {
     globalThis.fetch = original;
   }
+});
+test('new memberships are rate limited per room, but resuming never is', async () => {
+  const { room } = fixture();
+  const first = await join(room);
+  await room.fetch(request('/leave', first));
+  let limited = null;
+  for (let i = 0; i < 40 && !limited; i++) {
+    const response = await room.fetch(request('/join', { name: 'Guest' }));
+    if (response.status === 429) limited = i;
+    else {
+      const person = await response.json();
+      if (person.participantId) await room.fetch(request('/leave', person));
+    }
+  }
+  assert.ok(limited !== null && limited <= 30, 'bursts of new joins are refused');
+  const state = await room.getState();
+  state.participants.resumer = { id: 'resumer', token: 'secret', name: 'R', joinedAt: Date.now() };
+  await room.putState(state);
+  const resumed = await room
+    .fetch(request('/join', { participantId: 'resumer', token: 'secret' }))
+    .then((r) => r.json());
+  assert.equal(resumed.resumed, true);
 });

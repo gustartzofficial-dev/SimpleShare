@@ -13,20 +13,26 @@ export const storage = {
     } catch {}
   },
 };
+const inviteError = (message, code) => Object.assign(new Error(message), { code });
 export function parseRoomInvite(raw, base) {
   const text = String(raw || '').trim();
   if (ROOM_RE.test(text)) return { room: text, direct: false };
   let url;
+  if (text.length > 2048)
+    throw inviteError('Paste a complete room link or a valid room code.', 'format');
   try {
     url = new URL(text, base);
   } catch {
-    throw new Error('Paste a complete room link or a valid room code.');
+    throw inviteError('Paste a complete room link or a valid room code.', 'format');
   }
   if (!['http:', 'https:'].includes(url.protocol))
-    throw new Error('Use an http or https room link.');
+    throw inviteError('Use an http or https room link.', 'protocol');
   const room = url.searchParams.get('room');
   if (!ROOM_RE.test(room || ''))
-    throw new Error('That link doesn’t contain a valid room. Copy the invite from SimpleShare.');
+    throw inviteError(
+      'That link doesn’t contain a valid room. Copy the invite from SimpleShare.',
+      'room',
+    );
   return { room, direct: url.searchParams.get('p2p') === '1' };
 }
 export function canonicalInvite(base, room, direct = false) {

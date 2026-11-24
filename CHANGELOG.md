@@ -1,5 +1,15 @@
 # Release notes
 
+## 6.3.0 / Desktop 0.3.0 — 2026-11-23
+
+- **Camera sharing.** A Camera button in the room shares your webcam as its own picture, next to (or instead of) your screen. Each person can publish one screen and one camera. Cameras never carry a microphone, the self-view is mirrored, and viewers choose to watch a camera like any screen (up to 3 screens and 4 cameras at once). A camera source can be chosen in Settings. Works in Cloudflare rooms and direct rooms.
+- **Audio switch in the room bar.** “Include source audio” moved from Settings to an **Audio** switch beside **Share screen**. Before sharing it chooses whether audio is captured; while sharing it mutes or unmutes your outgoing audio live without interrupting the picture.
+- **Saved rooms (this device only).** Save and name the current room from the bookmark beside its title. Saved rooms appear under **Your rooms** on the home page, where they can be opened, renamed or removed. Names are stored in the browser and never sent to the room.
+- **Languages.** English, Português (Brasil) and Español, chosen automatically from the browser language. A language picker sits in the home page footer and in Settings → Appearance; the choice is remembered.
+- **Windows app card.** On Windows browsers, the home page shows a one-time card linking to the latest SimpleShare Desktop release. It never appears inside rooms, on other systems, or inside the desktop app.
+- **Security hardening.** Stream ids are now derived from their owner, so a participant can no longer pre-claim another person’s stream id and block them from sharing. Stream, session and track identifiers are validated before they are stored. Participant tokens use constant-time comparison. Names lose control, zero-width and bidirectional-override characters (server and client). WebSocket messages and joins are rate-limited per room, signalling payloads are bounded, and Watch lists only accept streams that exist. Direct-room peers’ announcements are validated and their stream ids derived locally. The website now sends a Content-Security-Policy, frame-ancestors/X-Frame-Options anti-framing (protects screen capture from clickjacking), COOP, HSTS and a tighter Permissions-Policy. People lists are built without HTML strings. `ALLOWED_ORIGINS` is now set in `wrangler.toml`.
+- Deploy the **Worker first**, then the frontend. A frontend talking to an older Worker keeps working but disables the Camera button with an explanation.
+
 ## 6.2.2 — 2026-11-03
 
 - Keep the same playing video subscription when desktop audio metadata appears, changes or is removed. Preserve listening preferences.

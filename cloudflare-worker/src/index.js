@@ -5,7 +5,18 @@ import { handleAdmin } from './admin.js';
 
 const ROOM_RE = /^[A-Za-z0-9_-]{20,80}$/;
 const PARTICIPANT_RE = /^[a-f0-9-]{20,80}$/i;
+// Media session and track identifiers are opaque values from the SFU; bound their shape so
+// they cannot carry markup, paths, or oversized payloads into stored room state.
+const SESSION_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const TRACK_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+const PROFILES = ['720p30', '720p60', '1080p60'];
+// Each participant may publish one screen and one camera. Stream ids are derived from the
+// owner so nobody can pre-claim another participant's id.
+const STREAM_KINDS = { screen: 'share', camera: 'camera' };
 const MAX_PARTICIPANTS = 10;
+const SOCKET_WINDOW_MS = 10_000;
+const SOCKET_MESSAGES_PER_WINDOW = 60;
+const JOINS_PER_MINUTE = 30;
 const RTC_BASE = 'https://rtc.live.cloudflare.com/v1/apps';
 const GRACE_MS = 60_000;
 const NEVER_CONNECTED_MS = 45_000;
@@ -40,8 +51,56 @@ const quotaHint = (m) =>
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', ...extra },
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'x-content-type-options': 'nosniff',
+      ...extra,
+    },
   });
+
+// Constant-time comparison for participant tokens.
+function sameToken(expected, provided) {
+  if (typeof expected !== 'string' || typeof provided !== 'string' || !expected) return false;
+  let difference = expected.length ^ provided.length;
+  for (let i = 0; i < expected.length; i++)
+    difference |= expected.charCodeAt(i) ^ (provided.charCodeAt(i) || 0);
+  return difference === 0;
+}
+
+// Builds the stored announcement from untrusted input, or returns why it was refused.
+function buildStream(participant, raw, sessions) {
+  if (!raw || typeof raw !== 'object') return { error: 'Invalid stream.', status: 400 };
+  const kind = raw.kind === 'camera' ? 'camera' : 'screen';
+  const id = `${participant.id}-${STREAM_KINDS[kind]}`;
+  if (raw.id !== id) return { error: 'Invalid stream.', status: 400 };
+  if (
+    typeof raw.sessionId !== 'string' ||
+    !SESSION_RE.test(raw.sessionId) ||
+    sessions[raw.sessionId] !== participant.id
+  )
+    return { error: 'Media session does not belong to you.', status: 403 };
+  const track = (value) => (typeof value === 'string' && TRACK_RE.test(value) ? value : null);
+  const videoTrackName = track(raw.videoTrackName);
+  if (raw.videoTrackName != null && !videoTrackName)
+    return { error: 'Invalid stream.', status: 400 };
+  const audioTrackName = kind === 'camera' ? null : track(raw.audioTrackName);
+  return {
+    stream: {
+      id,
+      kind,
+      ownerId: participant.id,
+      ownerName: participant.name,
+      mode: participant.mode,
+      sessionId: raw.sessionId,
+      videoTrackName,
+      audioTrackName,
+      profile:
+        kind === 'camera' ? '720p30' : PROFILES.includes(raw.profile) ? raw.profile : '720p30',
+      audio: Boolean(audioTrackName) && Boolean(raw.audio),
+      startedAt: Date.now(),
+    },
+  };
+}
 
 function corsHeaders(request) {
   const origin = request.headers.get('Origin') || '*';
@@ -61,11 +120,20 @@ function randomId(bytes = 16) {
   return [...b].map((v) => v.toString(16).padStart(2, '0')).join('');
 }
 
+// Control, zero-width, and bidirectional-override characters can disguise a name.
+const INVISIBLE =
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8]/g;
 function safeName(value) {
-  const s = String(value || '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .slice(0, 28);
+  const s = Array.from(
+    String(value || '')
+      .normalize('NFC')
+      .replace(INVISIBLE, '')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  )
+    .slice(0, 28)
+    .join('')
+    .trim();
   return s || `Guest ${randomId(2).toUpperCase()}`;
 }
 
@@ -99,7 +167,11 @@ async function readJson(request, { allowEmpty = false } = {}) {
     throw Object.assign(new Error('Expected a JSON object.'), { status: 400 });
   }
 }
-const PROFILE_BPS = { '720p30': 2_500_000, '720p60': 4_000_000, '1080p60': 8_000_000 };
+const PROFILE_BPS = {
+  '720p30': 2_500_000,
+  '720p60': 4_000_000,
+  '1080p60': 8_000_000,
+};
 
 const budgetStub = (env) => env.BUDGET.get(env.BUDGET.idFromName('global'));
 
@@ -155,7 +227,9 @@ export class BudgetTracker {
         (body.enabled && !body.text.trim())
       )
         return json(
-          { error: 'Choose a maintenance state and a warning of 1–1000 characters.' },
+          {
+            error: 'Choose a maintenance state and a warning of 1–1000 characters.',
+          },
           400,
         );
       control.maintenance = {
@@ -177,7 +251,9 @@ export class BudgetTracker {
         body.minutes > 1440
       )
         return json(
-          { error: 'Use a message of 1–1000 characters and a duration of 1–1440 minutes.' },
+          {
+            error: 'Use a message of 1–1000 characters and a duration of 1–1440 minutes.',
+          },
           400,
         );
       control.announcement = {
@@ -229,14 +305,41 @@ export class RoomHub {
       );
     } catch {}
   }
-  evictOtherStreams(state, ownerId, keepStreamId) {
+  // Removes the owner's other announcements of the same kind (for example, legacy ids).
+  evictOtherStreams(state, ownerId, keepStreamId, kind = 'screen') {
     const dropped = [];
     for (const [id, stream] of Object.entries(state.streams)) {
       if (id === keepStreamId || stream.ownerId !== ownerId) continue;
+      if ((stream.kind === 'camera' ? 'camera' : 'screen') !== kind) continue;
       delete state.streams[id];
       dropped.push(id);
     }
     return dropped;
+  }
+
+  // In-memory limits reset when the object is evicted; they bound bursts, not long-term use.
+  allowJoin() {
+    const now = Date.now();
+    this.joins = (this.joins || []).filter((at) => now - at < 60_000);
+    if (this.joins.length >= JOINS_PER_MINUTE) return false;
+    this.joins.push(now);
+    return true;
+  }
+  socketRate(participantId) {
+    const now = Date.now();
+    this.rates ||= new Map();
+    let entry = this.rates.get(participantId);
+    if (!entry || now - entry.start > SOCKET_WINDOW_MS) {
+      entry = { start: now, count: 0 };
+      this.rates.set(participantId, entry);
+      if (this.rates.size > 64)
+        for (const [id, value] of this.rates)
+          if (now - value.start > SOCKET_WINDOW_MS) this.rates.delete(id);
+    }
+    entry.count += 1;
+    if (entry.count > SOCKET_MESSAGES_PER_WINDOW * 3) return 'close';
+    if (entry.count > SOCKET_MESSAGES_PER_WINDOW) return 'drop';
+    return 'ok';
   }
 
   async getState() {
@@ -320,7 +423,7 @@ export class RoomHub {
       const resumeId = typeof body.participantId === 'string' ? body.participantId : '';
       const resumeToken = typeof body.token === 'string' ? body.token : '';
       const existing = resumeId ? state.participants[resumeId] : null;
-      if (existing && existing.token === resumeToken) {
+      if (existing && sameToken(existing.token, resumeToken)) {
         existing.joinedAt = now;
         delete existing.disconnectedAt;
         if (body.name) existing.name = safeName(body.name);
@@ -338,9 +441,13 @@ export class RoomHub {
       const limit = MAX_PARTICIPANTS;
       if (active >= limit)
         return json(
-          { error: `Room is full (${limit} participants maximum in ${roomMode} mode).` },
+          {
+            error: `Room is full (${limit} participants maximum in ${roomMode} mode).`,
+          },
           409,
         );
+      // Only brand-new memberships are rate limited; resuming with a valid token never is.
+      if (!this.allowJoin()) return json({ error: 'Too many joins. Try again shortly.' }, 429);
       const participantId = crypto.randomUUID();
       const token = randomId(24);
       state.participants[participantId] = {
@@ -352,7 +459,12 @@ export class RoomHub {
       };
       await this.putState(state);
       await this.armAlarm(TICK_ACTIVE_MS);
-      return json({ participantId, token, mode: roomMode, snapshot: this.publicSnapshot(state) });
+      return json({
+        participantId,
+        token,
+        mode: roomMode,
+        snapshot: this.publicSnapshot(state),
+      });
     }
 
     if (method === 'POST' && url.pathname === '/leave') {
@@ -361,7 +473,7 @@ export class RoomHub {
         try {
           const state = await this.getState(),
             participant = state.participants[body.participantId];
-          if (!participant || participant.token !== body.token)
+          if (!participant || !sameToken(participant.token, body.token))
             return json({ error: 'Unauthorized' }, 401);
           await this.accountEgress(state);
           await this.ctx.storage.put('state', state);
@@ -382,7 +494,7 @@ export class RoomHub {
       const body = await readJson(request);
       const state = await this.getState();
       const p = state.participants[body.participantId];
-      const ok = Boolean(p && p.token === body.token);
+      const ok = Boolean(p && sameToken(p.token, body.token));
       const ownsSession = !body.sessionId || state.sessions[body.sessionId] === body.participantId;
       return json({
         ok: ok && ownsSession,
@@ -394,8 +506,10 @@ export class RoomHub {
       const body = await readJson(request),
         state = await this.getState();
       const participant = state.participants[body.participantId];
-      if (!participant || participant.token !== body.token)
+      if (!participant || !sameToken(participant.token, body.token))
         return json({ error: 'Unauthorized' }, 401);
+      if (typeof body.sessionId !== 'string' || !SESSION_RE.test(body.sessionId))
+        return json({ error: 'Invalid session' }, 400);
       const owner = state.sessions[body.sessionId];
       if (owner && owner !== participant.id)
         return json({ error: 'Session belongs to another participant' }, 403);
@@ -409,8 +523,8 @@ export class RoomHub {
       const body = await readJson(request);
       const state = await this.getState();
       const p = state.participants[body.participantId];
-      if (!p || p.token !== body.token) return json({ error: 'Unauthorized' }, 401);
-      if (typeof body.sessionId !== 'string' || !body.sessionId)
+      if (!p || !sameToken(p.token, body.token)) return json({ error: 'Unauthorized' }, 401);
+      if (typeof body.sessionId !== 'string' || !SESSION_RE.test(body.sessionId))
         return json({ error: 'Invalid session' }, 400);
       if (state.sessions[body.sessionId] && state.sessions[body.sessionId] !== body.participantId)
         return json({ error: 'Session belongs to another participant.' }, 403);
@@ -428,45 +542,33 @@ export class RoomHub {
       const body = await readJson(request);
       const state = await this.getState();
       const p = state.participants[body.participantId];
-      if (!p || p.token !== body.token) return json({ ok: false }, 401);
+      if (!p || !sameToken(p.token, body.token)) return json({ ok: false }, 401);
       const allowed = new Set(
         Object.values(state.streams)
           .map((s) => s.sessionId)
           .filter(Boolean),
       );
       const sessions = Array.isArray(body.remoteSessionIds) ? body.remoteSessionIds : [];
-      return json({ ok: sessions.every((id) => allowed.has(id)) });
+      return json({
+        ok:
+          sessions.length <= 64 &&
+          sessions.every((id) => typeof id === 'string' && allowed.has(id)),
+      });
     }
 
     if (method === 'POST' && url.pathname === '/stream-upsert') {
       const body = await readJson(request);
       const state = await this.getState();
       const participant = state.participants[body.participantId];
-      if (!participant || participant.token !== body.token)
+      if (!participant || !sameToken(participant.token, body.token))
         return json({ error: 'Unauthorized' }, 401);
-      const streamId = String(body.stream?.id || '').slice(0, 100);
-      if (!streamId) return json({ error: 'Invalid stream.' }, 400);
+      const built = buildStream(participant, body.stream, state.sessions);
+      if (built.error) return json({ error: built.error }, built.status);
+      const stream = built.stream;
+      const streamId = stream.id;
       if (state.streams[streamId] && state.streams[streamId].ownerId !== participant.id)
         return json({ error: 'Stream belongs to another participant.' }, 403);
-      if (!body.stream.sessionId || state.sessions[body.stream.sessionId] !== participant.id)
-        return json({ error: 'Media session does not belong to you.' }, 403);
-      const stream = {
-        id: streamId,
-        ownerId: participant.id,
-        ownerName: participant.name,
-        mode: participant.mode,
-        sessionId: typeof body.stream.sessionId === 'string' ? body.stream.sessionId : null,
-        videoTrackName:
-          typeof body.stream.videoTrackName === 'string' ? body.stream.videoTrackName : null,
-        audioTrackName:
-          typeof body.stream.audioTrackName === 'string' ? body.stream.audioTrackName : null,
-        profile: ['720p30', '720p60', '1080p60'].includes(body.stream.profile)
-          ? body.stream.profile
-          : '720p30',
-        audio: Boolean(body.stream.audio),
-        startedAt: Date.now(),
-      };
-      const superseded = this.evictOtherStreams(state, participant.id, streamId);
+      const superseded = this.evictOtherStreams(state, participant.id, streamId, stream.kind);
       state.streams[streamId] = stream;
       const rev = await this.putState(state);
       for (const id of superseded) this.broadcast({ type: 'stream-remove', streamId: id, rev });
@@ -479,9 +581,9 @@ export class RoomHub {
       const body = await readJson(request);
       const state = await this.getState();
       const participant = state.participants[body.participantId];
-      if (!participant || participant.token !== body.token)
+      if (!participant || !sameToken(participant.token, body.token))
         return json({ error: 'Unauthorized' }, 401);
-      const streamId = String(body.streamId || '');
+      const streamId = String(body.streamId || '').slice(0, 100);
       if (state.streams[streamId]?.ownerId !== participant.id)
         return json({ error: 'Stream not found.' }, 404);
       delete state.streams[streamId];
@@ -497,7 +599,7 @@ export class RoomHub {
       const token = url.searchParams.get('token') || '';
       const state = await this.getState();
       const participant = state.participants[participantId];
-      if (!participant || participant.token !== token)
+      if (!participant || !sameToken(participant.token, token))
         return new Response('Unauthorized', { status: 401 });
 
       if (participant.disconnectedAt) {
@@ -544,7 +646,7 @@ export class RoomHub {
     if (method === 'GET' && url.pathname === '/snapshot') {
       const state = await this.getState();
       const participant = state.participants[request.headers.get('x-participant-id')];
-      if (!participant || participant.token !== request.headers.get('x-participant-token'))
+      if (!participant || !sameToken(participant.token, request.headers.get('x-participant-token')))
         return json({ error: 'Unauthorized' }, 401);
       return json(this.publicSnapshot(state));
     }
@@ -569,17 +671,32 @@ export class RoomHub {
       return;
     }
     if (!msg || typeof msg !== 'object') return;
-    const state = await this.getState();
-    const participant = state.participants[participantId];
-    if (!participant) return;
-
     if (msg.type === 'ping') {
       this.send(ws, { type: 'pong', at: Date.now() });
       return;
     }
+    const rate = this.socketRate(participantId);
+    if (rate === 'close') {
+      try {
+        ws.close(1008, 'too many messages');
+      } catch {}
+      return;
+    }
+    if (rate === 'drop') return;
+    const state = await this.getState();
+    const participant = state.participants[participantId];
+    if (!participant) return;
+
     if (msg.type === 'watching') {
       const ids = Array.isArray(msg.streamIds)
-        ? msg.streamIds.slice(0, 20).map((v) => String(v).slice(0, 100))
+        ? [
+            ...new Set(
+              msg.streamIds
+                .slice(0, 20)
+                .map((v) => String(v).slice(0, 100))
+                .filter((id) => Object.hasOwn(state.streams, id)),
+            ),
+          ]
         : [];
       const before = new Set(Array.isArray(participant.watching) ? participant.watching : []);
       const after = new Set(ids);
@@ -620,27 +737,12 @@ export class RoomHub {
     }
 
     if (msg.type === 'stream-upsert') {
-      const streamId = String(msg.stream?.id || '').slice(0, 100);
-      if (!streamId) return;
+      const built = buildStream(participant, msg.stream, state.sessions);
+      if (built.error) return;
+      const stream = built.stream;
+      const streamId = stream.id;
       if (state.streams[streamId] && state.streams[streamId].ownerId !== participantId) return;
-      if (!msg.stream.sessionId || state.sessions[msg.stream.sessionId] !== participantId) return;
-      const stream = {
-        id: streamId,
-        ownerId: participantId,
-        ownerName: participant.name,
-        mode: participant.mode,
-        sessionId: typeof msg.stream.sessionId === 'string' ? msg.stream.sessionId : null,
-        videoTrackName:
-          typeof msg.stream.videoTrackName === 'string' ? msg.stream.videoTrackName : null,
-        audioTrackName:
-          typeof msg.stream.audioTrackName === 'string' ? msg.stream.audioTrackName : null,
-        profile: ['720p30', '720p60', '1080p60'].includes(msg.stream.profile)
-          ? msg.stream.profile
-          : '720p30',
-        audio: Boolean(msg.stream.audio),
-        startedAt: Date.now(),
-      };
-      const superseded = this.evictOtherStreams(state, participant.id, streamId);
+      const superseded = this.evictOtherStreams(state, participant.id, streamId, stream.kind);
       state.streams[streamId] = stream;
       const rev = await this.putState(state);
       for (const id of superseded) this.broadcast({ type: 'stream-remove', streamId: id, rev });
@@ -650,7 +752,7 @@ export class RoomHub {
     }
 
     if (msg.type === 'stream-remove') {
-      const streamId = String(msg.streamId || '');
+      const streamId = String(msg.streamId || '').slice(0, 100);
       if (state.streams[streamId]?.ownerId !== participantId) return;
       delete state.streams[streamId];
       const rev = await this.putState(state);
@@ -659,8 +761,13 @@ export class RoomHub {
     }
 
     if (msg.type === 'signal' && PARTICIPANT_RE.test(String(msg.target || ''))) {
+      if (JSON.stringify(msg.signal ?? null).length > 16384) return;
       const target = String(msg.target);
-      const packet = { type: 'signal', from: participantId, signal: msg.signal };
+      const packet = {
+        type: 'signal',
+        from: participantId,
+        signal: msg.signal,
+      };
       for (const peer of this.sockets()) {
         const a = peer.deserializeAttachment() || {};
         if (a.participantId === target) this.send(peer, packet);
@@ -673,7 +780,7 @@ export class RoomHub {
       const packet = {
         type: 'quality-request',
         from: participantId,
-        quality: msg.quality || 'auto',
+        quality: ['auto', ...PROFILES].includes(msg.quality) ? msg.quality : 'auto',
       };
       for (const peer of this.sockets()) {
         const a = peer.deserializeAttachment() || {};
@@ -696,7 +803,12 @@ export class RoomHub {
     for (const [sid, owner] of Object.entries(state.sessions))
       if (owner === participantId) delete state.sessions[sid];
     const rev = await this.putState(state);
-    this.broadcast({ type: 'participant-left', participantId, removedStreams, rev });
+    this.broadcast({
+      type: 'participant-left',
+      participantId,
+      removedStreams,
+      rev,
+    });
   }
   async markDisconnected(participantId, closingWs = null) {
     const stillLive = this.sockets().some(
@@ -894,7 +1006,9 @@ async function publishRealtimeSdp(request, env, room, participantId, token) {
   ).trim();
   if (!appId || !appToken)
     return json(
-      { error: 'Cloudflare Realtime credentials are not configured on this Worker.' },
+      {
+        error: 'Cloudflare Realtime credentials are not configured on this Worker.',
+      },
       500,
     );
 
@@ -954,7 +1068,9 @@ async function publishRealtimeSdp(request, env, room, participantId, token) {
   try {
     trackData = JSON.parse(trackText);
   } catch {
-    trackData = { error: trackText || `Cloudflare Realtime returned ${trackResponse.status}` };
+    trackData = {
+      error: trackText || `Cloudflare Realtime returned ${trackResponse.status}`,
+    };
   }
   if (!trackResponse.ok) {
     const upstream =
@@ -981,7 +1097,11 @@ async function publishRealtimeSdp(request, env, room, participantId, token) {
   await stub.fetch('https://room/register-session', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ participantId, token, sessionId: sessionData.sessionId }),
+    body: JSON.stringify({
+      participantId,
+      token,
+      sessionId: sessionData.sessionId,
+    }),
   });
 
   return json({ sessionId: sessionData.sessionId, ...trackData });
@@ -1002,7 +1122,9 @@ async function proxyRealtime(
   ).trim();
   if (!appId || !appToken)
     return json(
-      { error: 'Cloudflare Realtime credentials are not configured on this Worker.' },
+      {
+        error: 'Cloudflare Realtime credentials are not configured on this Worker.',
+      },
       500,
     );
   const auth = await verify(env, room, participantId, token, sessionId);
@@ -1020,7 +1142,11 @@ async function proxyRealtime(
         .fetch('https://room/can-pull', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ participantId, token, remoteSessionIds: remotes }),
+          body: JSON.stringify({
+            participantId,
+            token,
+            remoteSessionIds: remotes,
+          }),
         })
         .then((r) => r.json());
       if (!check.ok) return json({ error: 'Requested track is not available in this room.' }, 403);
@@ -1056,7 +1182,9 @@ async function proxyRealtime(
   try {
     data = JSON.parse(text);
   } catch {
-    data = { error: text || `Cloudflare Realtime returned ${cfResponse.status}` };
+    data = {
+      error: text || `Cloudflare Realtime returned ${cfResponse.status}`,
+    };
   }
   if (!cfResponse.ok) {
     const upstream =
@@ -1101,7 +1229,14 @@ async function budgetState(env) {
     if (!response.ok) throw new Error('Usage protection unavailable.');
     return await response.json();
   } catch {
-    return { blocked: true, unavailable: true, usedGb: 0, capGb: 0, percent: 0, remainingGb: 0 };
+    return {
+      blocked: true,
+      unavailable: true,
+      usedGb: 0,
+      capGb: 0,
+      percent: 0,
+      remainingGb: 0,
+    };
   }
 }
 
@@ -1192,7 +1327,11 @@ export default {
               .fetch('https://room/can-pull', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ participantId, token, remoteSessionIds }),
+                body: JSON.stringify({
+                  participantId,
+                  token,
+                  remoteSessionIds,
+                }),
               })
               .then((response) => response.json());
             if (!check.ok)
@@ -1243,7 +1382,11 @@ export default {
           const registered = await stub.fetch('https://room/register-session', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ participantId, token, sessionId: created.sessionId }),
+            body: JSON.stringify({
+              participantId,
+              token,
+              sessionId: created.sessionId,
+            }),
           });
           if (!registered.ok)
             return json(
@@ -1257,7 +1400,9 @@ export default {
           const out = json(
             {
               iceServers: [
-                { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.cloudflare.com:53'] },
+                {
+                  urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.cloudflare.com:53'],
+                },
                 ...fallbackTurn(env),
               ],
               ...{
@@ -1365,6 +1510,7 @@ export default {
           sessionId = null;
         if (parts[2] === 'session') operation = 'new-session';
         else if (parts[2] === 'sessions' && parts[3]) {
+          if (!SESSION_RE.test(parts[3])) return json({ error: 'Invalid session.' }, 400, cors);
           sessionId = parts[3];
           if (parts[4] === 'tracks' && parts[5] === 'new') operation = 'tracks-new';
           if (parts[4] === 'tracks' && parts[5] === 'update') operation = 'tracks-update';
@@ -1419,7 +1565,10 @@ export default {
         );
       }
       if (url.pathname === '/api/budget') {
-        return json(await budgetState(env), 200, { ...cors, 'cache-control': 'no-store' });
+        return json(await budgetState(env), 200, {
+          ...cors,
+          'cache-control': 'no-store',
+        });
       }
 
       if (url.pathname === '/debug/realtime') {
@@ -1473,7 +1622,7 @@ export default {
           {
             ok: true,
             worker: 'simpleshare-room-api',
-            build: 'simpleshare-6.2.0',
+            build: 'simpleshare-6.3.0',
             reliabilityRevision: 'session-body-v2-2026-10-05',
             turnConfigurationCheck: 'secret-presence-only',
             mediaBridge: 'partytracks',
@@ -1490,7 +1639,10 @@ export default {
             revisionedSnapshots: true,
             serverKeepalive: true,
             resumableSessions: true,
-            oneStreamPerParticipant: true,
+            oneStreamPerParticipant: false,
+            streamKinds: Object.keys(STREAM_KINDS),
+            streamsPerParticipant: { screen: 1, camera: 1 },
+            socketRateLimit: SOCKET_MESSAGES_PER_WINDOW,
             watcherEvents: true,
             budgetBinding: Boolean(env.BUDGET),
             budgetBasis: 'monthly-utc',
@@ -1515,7 +1667,10 @@ export default {
         );
       if (url.pathname.startsWith('/api/'))
         return json({ error: 'Unknown SimpleShare API route.' }, 404, cors);
-      return new Response('SimpleShare room API', { status: 200, headers: cors });
+      return new Response('SimpleShare room API', {
+        status: 200,
+        headers: cors,
+      });
     } catch (error) {
       const message = error?.message || 'Unexpected error';
       if (quotaHint(message)) {
@@ -1528,7 +1683,10 @@ export default {
         JSON.stringify({
           error: error.status ? message : 'The room service encountered an error. Try again.',
         }),
-        { status: error.status || 500, headers: { ...cors, 'content-type': 'application/json' } },
+        {
+          status: error.status || 500,
+          headers: { ...cors, 'content-type': 'application/json' },
+        },
       );
     }
   },

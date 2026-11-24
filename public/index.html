@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f6f3ec" />
+    <meta name="referrer" content="no-referrer" />
     <meta
       name="description"
       content="A screen, a link, and your people. Share your screen in a simple browser room. No account or install."
@@ -15,16 +16,20 @@
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <a class="skip-link" href="#mainContent">Skip to content</a>
+    <a class="skip-link" href="#mainContent" data-i18n="a11y.skip">Skip to content</a>
     <div id="mainContent" tabindex="-1">
       <main id="home" class="home">
-        <nav class="home-nav" aria-label="Main navigation">
-          <a href="/" class="brand" aria-label="SimpleShare home"
+        <nav class="home-nav" data-i18n-attr="aria-label=nav.main" aria-label="Main navigation">
+          <a
+            href="/"
+            class="brand"
+            data-i18n-attr="aria-label=nav.home"
+            aria-label="SimpleShare home"
             ><span class="brand-mark" aria-hidden="true"><i></i><i></i></span
             ><span translate="no">SimpleShare<span class="brand-period">.</span></span></a
           >
           <div class="nav-end">
-            <a href="#howItWorks">How it works</a
+            <a href="#howItWorks" data-i18n="nav.how">How it works</a
             ><button
               class="icon-btn theme-toggle"
               type="button"
@@ -37,23 +42,26 @@
         <section class="hero">
           <div class="hero-copy">
             <p class="kicker">
-              <span class="signal" aria-hidden="true"></span>A little closer, from anywhere
+              <span class="signal" aria-hidden="true"></span
+              ><span data-i18n="home.kicker">A little closer, from anywhere</span>
             </p>
-            <h1>Good things are<br />better <em>shared.</em></h1>
-            <p class="lede">
+            <h1 data-i18n-html="home.title">Good things are<br />better <em>shared.</em></h1>
+            <p class="lede" data-i18n-html="home.lede">
               The game. The idea. The thing you have to show.<br class="desktop-break" />
               Open a room and bring your screen along.
             </p>
             <div class="hero-actions">
               <button id="createBtn" class="primary large">
-                Create a room <i class="ph ph-arrow-up-right" aria-hidden="true"></i></button
+                <span data-i18n="home.create">Create a room</span>
+                <i class="ph ph-arrow-up-right" aria-hidden="true"></i></button
               ><a class="text-link" href="/?demo=1"
-                >Explore the room <i class="ph ph-arrow-right" aria-hidden="true"></i
+                ><span data-i18n="home.explore">Explore the room</span>
+                <i class="ph ph-arrow-right" aria-hidden="true"></i
               ></a>
             </div>
-            <p class="trust">No account. No install. Just a link.</p>
+            <p class="trust" data-i18n="home.trust">No account. No install. Just a link.</p>
             <form id="joinForm" class="join-form" novalidate>
-              <label for="roomLink">Already have an invite?</label>
+              <label for="roomLink" data-i18n="home.joinLabel">Already have an invite?</label>
               <div class="join-input">
                 <i class="ph ph-link" aria-hidden="true"></i
                 ><input
@@ -63,9 +71,15 @@
                   inputmode="url"
                   autocomplete="off"
                   spellcheck="false"
+                  maxlength="2048"
                   placeholder="Paste a room link…"
+                  data-i18n-attr="placeholder=home.joinPlaceholder"
                   aria-describedby="joinError"
-                /><button type="submit" aria-label="Join room">
+                /><button
+                  type="submit"
+                  aria-label="Join room"
+                  data-i18n-attr="aria-label=home.joinButton"
+                >
                   <i class="ph ph-arrow-right" aria-hidden="true"></i>
                 </button>
               </div>
@@ -74,26 +88,36 @@
           </div>
           <div class="hero-visual">
             <div class="visual-caption">
-              <span class="caption-line"></span>YOUR SCREEN. THEIR FRONT ROW.
+              <span class="caption-line"></span
+              ><span data-i18n="home.caption">YOUR SCREEN. THEIR FRONT ROW.</span>
             </div>
-            <div class="illustration" aria-label="Illustration of a shared screen room">
+            <div
+              class="illustration"
+              role="img"
+              aria-label="Illustration of a shared screen room"
+              data-i18n-attr="aria-label=home.illustration"
+            >
               <div class="illustration-head">
-                <span class="tiny-mark" aria-hidden="true"></span><span>Friday evening</span
+                <span class="tiny-mark" aria-hidden="true"></span
+                ><span data-i18n="home.illustrationTime">Friday evening</span
                 ><span class="illustration-count"
                   ><i class="ph ph-users" aria-hidden="true"></i> 3</span
                 >
               </div>
               <div class="illustration-screen">
-                <span class="sample-live">SCREEN PREVIEW</span>
+                <span class="sample-live" data-i18n="home.screenPreview">SCREEN PREVIEW</span>
                 <div class="art-sun"></div>
                 <div class="art-ring"></div>
                 <div class="art-hill"></div>
-                <span class="art-type">same screen.<br /><em>good company.</em></span
-                ><span class="art-credit">A SIMPLESHARE ILLUSTRATION</span>
+                <span class="art-type" data-i18n-html="home.artType"
+                  >same screen.<br /><em>good company.</em></span
+                ><span class="art-credit" data-i18n="home.artCredit"
+                  >A SIMPLESHARE ILLUSTRATION</span
+                >
               </div>
               <div class="illustration-bottom">
                 <div class="sample-avatars"><span>A</span><span>J</span><span>M</span></div>
-                <span>Everyone’s here.</span
+                <span data-i18n="home.everyone">Everyone’s here.</span
                 ><span class="sample-controls" aria-hidden="true"
                   ><i class="ph ph-speaker-high"></i><i class="ph ph-monitor-arrow-up active"></i
                 ></span>
@@ -101,72 +125,120 @@
             </div>
             <div class="visual-note">
               <i class="ph ph-cursor" aria-hidden="true"></i
-              ><span>A room for whatever<br />you’re into.</span>
+              ><span data-i18n-html="home.visualNote">A room for whatever<br />you’re into.</span>
             </div>
           </div>
         </section>
+        <section id="savedRooms" class="saved-rooms" aria-labelledby="savedRoomsTitle" hidden>
+          <div class="saved-rooms-head">
+            <div>
+              <p class="kicker" data-i18n="saved.kicker">Kept on this device</p>
+              <h2 id="savedRoomsTitle" data-i18n="saved.title">Your rooms</h2>
+            </div>
+            <p class="saved-rooms-note" data-i18n="saved.note">
+              Saved names stay in this browser. Nobody else sees them.
+            </p>
+          </div>
+          <ul id="savedRoomsList" class="saved-rooms-list"></ul>
+        </section>
         <section id="howItWorks" class="how-it-works" aria-labelledby="howTitle">
           <div class="how-intro">
-            <p class="kicker">Less setup. More together.</p>
-            <h2 id="howTitle">Three steps.<br />You’re there.</h2>
+            <p class="kicker" data-i18n="how.kicker">Less setup. More together.</p>
+            <h2 id="howTitle" data-i18n-html="how.title">Three steps.<br />You’re there.</h2>
           </div>
           <ol class="steps">
             <li>
               <span class="step-number">01</span>
               <div>
-                <h3>Make a little space.</h3>
-                <p>Create a room in your browser. It’s yours for as long as you’re together.</p>
+                <h3 data-i18n="how.step1Title">Make a little space.</h3>
+                <p data-i18n="how.step1Text">
+                  Create a room in your browser. It’s yours for as long as you’re together.
+                </p>
               </div>
             </li>
             <li>
               <span class="step-number">02</span>
               <div>
-                <h3>Send the link.</h3>
-                <p>Bring up to 10 people. Anyone with the invite can join and share.</p>
+                <h3 data-i18n="how.step2Title">Send the link.</h3>
+                <p data-i18n="how.step2Text">
+                  Bring up to 10 people. Anyone with the invite can join and share.
+                </p>
               </div>
             </li>
             <li>
               <span class="step-number">03</span>
               <div>
-                <h3>Show your world.</h3>
-                <p>Pick a screen, window, or tab. Your friends choose what to watch.</p>
+                <h3 data-i18n="how.step3Title">Show your world.</h3>
+                <p data-i18n="how.step3Text">
+                  Pick a screen, window, tab, or your camera. Your friends choose what to watch.
+                </p>
               </div>
             </li>
           </ol>
         </section>
         <section class="home-note">
           <i class="ph ph-device-mobile" aria-hidden="true"></i>
-          <p>
+          <p data-i18n-html="home.phoneNote">
             <strong>Watching from your phone? Come on in.</strong><br />Screen capture depends on
             your browser. A desktop works best for sharing.
           </p>
           <a href="/?demo=1" class="text-link"
-            >Take a look <i class="ph ph-arrow-up-right" aria-hidden="true"></i
+            ><span data-i18n="home.takeLook">Take a look</span>
+            <i class="ph ph-arrow-up-right" aria-hidden="true"></i
           ></a>
         </section>
         <footer class="home-footer">
-          <span translate="no">SimpleShare. A screen, a link, your people.</span
+          <span translate="no" data-i18n="home.footer"
+            >SimpleShare. A screen, a link, your people.</span
+          ><label class="language-picker"
+            ><i class="ph ph-translate" aria-hidden="true"></i
+            ><span class="sr-only" data-i18n="settings.language">Language</span
+            ><select id="homeLanguage" class="language-select" name="homeLanguage">
+              <option value="auto" data-i18n="lang.auto">Automatic</option>
+              <option value="en" lang="en">English</option>
+              <option value="pt-BR" lang="pt-BR">Português (Brasil)</option>
+              <option value="es" lang="es">Español</option>
+            </select></label
           ><a
             href="https://github.com/gustartzofficial-dev/SimpleShare"
             target="_blank"
             rel="noopener noreferrer"
-            >Open source <i class="ph ph-arrow-up-right" aria-hidden="true"></i
+            ><span data-i18n="home.openSource">Open source</span>
+            <i class="ph ph-arrow-up-right" aria-hidden="true"></i
           ></a>
         </footer>
       </main>
       <main id="room" class="room hidden">
         <header class="topbar">
-          <a href="/" class="brand room-brand" aria-label="SimpleShare home"
+          <a
+            href="/"
+            class="brand room-brand"
+            data-i18n-attr="aria-label=nav.home"
+            aria-label="SimpleShare home"
             ><span class="brand-mark" aria-hidden="true"><i></i><i></i></span
           ></a>
           <div class="room-title">
-            <span class="eyebrow" id="roomLabel">LINK-ONLY ROOM</span>
-            <h1 id="roomCode">Your room</h1>
+            <span class="eyebrow" id="roomLabel" data-i18n="room.label">LINK-ONLY ROOM</span>
+            <div class="room-name-row">
+              <h1 id="roomCode">Your room</h1>
+              <button
+                id="saveRoomBtn"
+                class="icon-btn small-icon-btn"
+                type="button"
+                aria-label="Save this room"
+                title="Save this room"
+                aria-haspopup="dialog"
+                hidden
+              >
+                <i class="ph ph-bookmark-simple" aria-hidden="true"></i>
+              </button>
+            </div>
           </div>
           <span id="status" class="status" role="status">Connecting…</span>
           <div class="topbar-actions">
             <button id="copyBtn" class="secondary">
-              <i class="ph ph-link" aria-hidden="true"></i><span>Invite people</span></button
+              <i class="ph ph-link" aria-hidden="true"></i
+              ><span data-i18n="room.invite">Invite people</span></button
             ><button
               id="membersBtn"
               class="icon-btn"
@@ -176,34 +248,52 @@
             >
               <i class="ph ph-users" aria-hidden="true"></i
               ><span id="peopleCount" class="count">0</span></button
-            ><button id="settingsBtn" class="icon-btn" aria-label="Open settings">
+            ><button
+              id="settingsBtn"
+              class="icon-btn"
+              aria-label="Open settings"
+              data-i18n-attr="aria-label=room.openSettings"
+            >
               <i class="ph ph-sliders-horizontal" aria-hidden="true"></i>
             </button>
           </div>
         </header>
         <div id="previewBanner" class="preview-banner hidden">
           <i class="ph ph-eye" aria-hidden="true"></i
-          ><span>This is a preview with sample content. Make a room to share with your people.</span
+          ><span data-i18n="room.previewBanner"
+            >This is a preview with sample content. Make a room to share with your people.</span
           ><button id="demoCreateBtn" class="text-link">
-            Create a room <i class="ph ph-arrow-right" aria-hidden="true"></i>
+            <span data-i18n="home.create">Create a room</span>
+            <i class="ph ph-arrow-right" aria-hidden="true"></i>
           </button>
         </div>
         <div class="room-body">
-          <section class="workspace" aria-label="Shared screens">
+          <section
+            class="workspace"
+            aria-label="Shared screens"
+            data-i18n-attr="aria-label=room.sharedScreens"
+          >
             <div id="budgetBanner" class="budget-banner hidden" role="alert"></div>
             <div id="roomError" class="room-error hidden" role="alert">
               <i class="ph ph-warning-circle" aria-hidden="true"></i>
               <div>
-                <strong id="roomErrorTitle">Couldn’t connect to this room</strong>
+                <strong id="roomErrorTitle" data-i18n="room.errorTitle"
+                  >Couldn’t connect to this room</strong
+                >
                 <p id="roomErrorMessage"></p>
                 <div class="error-actions">
-                  <button id="retryBtn" class="secondary">Try again</button
-                  ><button id="directBtn" class="text-link">Try direct connection</button>
+                  <button id="retryBtn" class="secondary" data-i18n="room.retry">Try again</button
+                  ><button id="directBtn" class="text-link" data-i18n="room.tryDirect">
+                    Try direct connection
+                  </button>
                 </div>
               </div>
             </div>
             <div class="stage-heading">
-              <h2>Shared screens <span id="streamCount">0</span></h2>
+              <h2>
+                <span data-i18n="room.sharedScreensHeading">Shared screens</span>
+                <span id="streamCount">0</span>
+              </h2>
               <span id="stageHint">A front row for everyone.</span>
             </div>
             <section class="stage">
@@ -212,52 +302,85 @@
                   <i class="ph ph-monitor"></i
                   ><span class="empty-mini"><i class="ph ph-arrow-up-right"></i></span>
                 </div>
-                <p class="kicker">YOU’RE IN GOOD COMPANY</p>
-                <h2 id="emptyTitle">A little space to share.</h2>
-                <p id="emptyText">
+                <p class="kicker" data-i18n="room.emptyKicker">YOU’RE IN GOOD COMPANY</p>
+                <h2 id="emptyTitle" data-i18n="room.emptyTitle">A little space to share.</h2>
+                <p id="emptyText" data-i18n-html="room.emptyText">
                   Pick a screen or invite your people.<br />The best part is what you bring.
                 </p>
                 <button id="emptyInviteBtn" class="secondary">
-                  <i class="ph ph-link" aria-hidden="true"></i>Copy invite link
+                  <i class="ph ph-link" aria-hidden="true"></i
+                  ><span data-i18n="room.copyInvite">Copy invite link</span>
                 </button>
               </div>
               <div id="grid" class="grid hidden">
                 <div id="gridMain" class="grid-main"></div>
-                <div id="gridRail" class="grid-rail hidden" aria-label="Other shared screens"></div>
+                <div
+                  id="gridRail"
+                  class="grid-rail hidden"
+                  aria-label="Other shared screens"
+                  data-i18n-attr="aria-label=room.otherScreens"
+                ></div>
                 <div id="gridPages" class="grid-pages hidden">
-                  <button id="prevScreensBtn" class="tile-action-btn" aria-label="Previous screens">
+                  <button
+                    id="prevScreensBtn"
+                    class="tile-action-btn"
+                    aria-label="Previous screens"
+                    data-i18n="room.previous"
+                    data-i18n-attr="aria-label=room.previousScreens"
+                  >
                     Previous</button
                   ><span id="screenPage" aria-live="polite"></span
-                  ><button id="nextScreensBtn" class="tile-action-btn" aria-label="Next screens">
+                  ><button
+                    id="nextScreensBtn"
+                    class="tile-action-btn"
+                    aria-label="Next screens"
+                    data-i18n="room.next"
+                    data-i18n-attr="aria-label=room.nextScreens"
+                  >
                     Next
                   </button>
                 </div>
               </div>
             </section>
           </section>
-          <aside id="peoplePanel" class="people-panel" aria-label="People in this room">
+          <aside
+            id="peoplePanel"
+            class="people-panel"
+            aria-label="People in this room"
+            data-i18n-attr="aria-label=people.label"
+          >
             <div class="panel-head">
-              <h2>Your people</h2>
-              <button id="membersCloseBtn" class="icon-btn" aria-label="Hide people">
+              <h2 data-i18n="people.title">Your people</h2>
+              <button
+                id="membersCloseBtn"
+                class="icon-btn"
+                aria-label="Hide people"
+                data-i18n-attr="aria-label=people.hide"
+              >
                 <i class="ph ph-x" aria-hidden="true"></i>
               </button>
             </div>
-            <p class="panel-description">Anyone with the link can join.</p>
+            <p class="panel-description" data-i18n="people.description">
+              Anyone with the link can join.
+            </p>
             <div id="people" class="people"></div>
             <div class="invite-tip">
               <i class="ph ph-link" aria-hidden="true"></i>
-              <p>Good company starts<br />with a simple invite.</p>
+              <p data-i18n-html="people.inviteTip">
+                Good company starts<br />with a simple invite.
+              </p>
               <button id="sidebarInviteBtn" class="text-link">
-                Copy link <i class="ph ph-arrow-right" aria-hidden="true"></i>
+                <span data-i18n="people.copyLink">Copy link</span>
+                <i class="ph ph-arrow-right" aria-hidden="true"></i>
               </button>
             </div>
           </aside>
         </div>
-        <footer class="call-dock" aria-label="Room controls">
+        <footer class="call-dock" aria-label="Room controls" data-i18n-attr="aria-label=dock.label">
           <div class="self-profile">
             <div id="selfAvatar" class="avatar">Y</div>
             <div>
-              <label class="sr-only" for="myName">Your name</label
+              <label class="sr-only" for="myName" data-i18n="dock.yourName">Your name</label
               ><input
                 id="myName"
                 name="nickname"
@@ -275,16 +398,42 @@
               title="Unmute shared audio"
             >
               <i class="ph ph-speaker-slash" aria-hidden="true"></i></button
-            ><button id="shareBtn" class="primary" disabled>
+            ><button id="cameraBtn" class="dock-toggle" type="button" aria-pressed="false" disabled>
+              <i class="ph ph-video-camera" aria-hidden="true"></i
+              ><span class="dock-toggle-label" data-i18n="dock.camera">Camera</span></button
+            ><label id="shareAudioToggle" class="dock-toggle" for="withAudio"
+              ><input
+                type="checkbox"
+                id="withAudio"
+                name="withAudio"
+                class="dock-check"
+                checked
+              /><i class="ph ph-waveform" aria-hidden="true"></i
+              ><span class="dock-toggle-label" data-i18n="dock.audio">Audio</span></label
+            ><button
+              id="shareBtn"
+              class="primary"
+              aria-label="Share screen"
+              data-i18n-attr="aria-label=dock.share"
+              disabled
+            >
               <i class="ph ph-monitor-arrow-up" aria-hidden="true"></i
-              ><span>Share screen</span></button
-            ><button id="stopBtn" class="danger hidden">
-              <i class="ph ph-stop" aria-hidden="true"></i><span>Stop sharing</span></button
+              ><span data-i18n="dock.share">Share screen</span></button
+            ><button
+              id="stopBtn"
+              class="danger hidden"
+              aria-label="Stop sharing"
+              title="Stop sharing"
+              data-i18n-attr="aria-label=dock.stop;title=dock.stop"
+            >
+              <i class="ph ph-stop" aria-hidden="true"></i
+              ><span data-i18n="dock.stop">Stop sharing</span></button
             ><button
               id="leaveDockBtn"
               class="icon-btn leave-btn"
               aria-label="Leave room"
               title="Leave room"
+              data-i18n-attr="aria-label=dock.leave;title=dock.leave"
             >
               <i class="ph ph-sign-out" aria-hidden="true"></i>
             </button>
@@ -295,6 +444,7 @@
               id="logBtn"
               class="icon-btn"
               aria-label="Open activity log"
+              data-i18n-attr="aria-label=log.open"
               aria-controls="logPanel"
               aria-expanded="false"
             >
@@ -307,49 +457,68 @@
     <dialog id="settingsPanel" class="settings-panel" aria-labelledby="settingsTitle">
       <header class="settings-head">
         <div>
-          <p class="eyebrow">MAKE YOURSELF AT HOME</p>
-          <h2 id="settingsTitle">Settings</h2>
+          <p class="eyebrow" data-i18n="settings.kicker">MAKE YOURSELF AT HOME</p>
+          <h2 id="settingsTitle" data-i18n="settings.title">Settings</h2>
         </div>
-        <button id="settingsCloseBtn" class="icon-btn" aria-label="Close settings">
+        <button
+          id="settingsCloseBtn"
+          class="icon-btn"
+          aria-label="Close settings"
+          data-i18n-attr="aria-label=settings.close"
+        >
           <i class="ph ph-x" aria-hidden="true"></i>
         </button>
       </header>
       <div class="settings-scroll">
         <fieldset>
-          <legend>You</legend>
-          <label for="displayName">Display name</label
+          <legend data-i18n="settings.you">You</legend>
+          <label for="displayName" data-i18n="settings.displayName">Display name</label
           ><input id="displayName" name="displayName" maxlength="28" autocomplete="nickname" />
         </fieldset>
         <fieldset>
-          <legend>Sharing</legend>
+          <legend data-i18n="settings.sharing">Sharing</legend>
           <div class="settings-row">
-            <label for="quality">Picture quality</label
+            <label for="quality" data-i18n="settings.quality">Picture quality</label
             ><select id="quality" name="quality">
-              <option value="720p30">720p · 30 fps · Lighter</option>
-              <option value="720p60" selected>720p · 60 fps · Balanced</option>
-              <option value="1080p60">1080p · 60 fps · Sharper</option>
+              <option value="720p30" data-i18n="settings.q720p30">720p · 30 fps · Lighter</option>
+              <option value="720p60" data-i18n="settings.q720p60" selected>
+                720p · 60 fps · Balanced
+              </option>
+              <option value="1080p60" data-i18n="settings.q1080p60">
+                1080p · 60 fps · Sharper
+              </option>
             </select>
           </div>
           <div class="settings-row">
-            <label for="contentHint">Optimize for</label
+            <label for="contentHint" data-i18n="settings.optimize">Optimize for</label
             ><select id="contentHint" name="contentHint">
-              <option value="motion">Motion & games</option>
-              <option value="detail">Text & detail</option>
+              <option value="motion" data-i18n="settings.motion">Motion & games</option>
+              <option value="detail" data-i18n="settings.detail">Text & detail</option>
             </select>
           </div>
-          <label class="switch-row"
-            ><span
-              ><strong>Include source audio</strong
-              ><small>When supported. Whole-screen system audio is excluded.</small></span
-            ><input type="checkbox" id="withAudio" name="withAudio" checked
-          /></label>
           <p class="settings-help" id="sharingHelp">
             Quality preferences apply to the next share. Your browser chooses which sources and
             audio it can capture.
           </p>
+          <p class="settings-help" data-i18n="settings.audioMoved">
+            Use the Audio switch beside Share screen to include or mute your source audio.
+          </p>
+        </fieldset>
+        <fieldset id="cameraSettings">
+          <legend data-i18n="settings.camera">Camera</legend>
+          <div class="settings-row">
+            <label for="cameraSource" data-i18n="settings.cameraSource">Camera source</label
+            ><select id="cameraSource" name="cameraSource">
+              <option value="" data-i18n="settings.cameraDefault">Default camera</option>
+            </select>
+          </div>
+          <p class="settings-help" id="cameraHelp" data-i18n="settings.cameraHelp">
+            Your camera is shared as its own picture, without a microphone. Start it from the Camera
+            button.
+          </p>
         </fieldset>
         <fieldset id="shareAudioSources">
-          <legend>Audio sources</legend>
+          <legend data-i18n="settings.audioSources">Audio sources</legend>
           <p class="settings-help" id="extraAudioStatus" role="status">
             Start sharing to add another tab or app.
           </p>
@@ -357,79 +526,206 @@
             <button id="addExtraAudioBtn" class="secondary" type="button" disabled>
               Add audio source
             </button>
-            <button id="removeExtraAudioBtn" class="text-link" type="button" hidden>
+            <button
+              id="removeExtraAudioBtn"
+              class="text-link"
+              type="button"
+              hidden
+              data-i18n="settings.removeExtra"
+            >
               Remove extra audio
             </button>
           </div>
           <div id="shareAudioLevels" hidden>
             <label for="primaryMixSlider"
-              >Screen audio <output id="primaryMixValue" for="primaryMixSlider">100%</output></label
+              ><span data-i18n="settings.screenAudio">Screen audio</span>
+              <output id="primaryMixValue" for="primaryMixSlider">100%</output></label
             >
             <input id="primaryMixSlider" type="range" min="0" max="100" value="100" />
             <label for="extraMixSlider"
-              >Extra audio <output id="extraMixValue" for="extraMixSlider">60%</output></label
+              ><span data-i18n="settings.extraAudio">Extra audio</span>
+              <output id="extraMixValue" for="extraMixSlider">60%</output></label
             >
             <input id="extraMixSlider" type="range" min="0" max="100" value="60" />
           </div>
         </fieldset>
         <fieldset>
-          <legend>Listening</legend>
+          <legend data-i18n="settings.listening">Listening</legend>
           <label for="volumeSlider"
-            >Master playback volume <output id="volumeValue" for="volumeSlider">80%</output></label
+            ><span data-i18n="settings.masterVolume">Master playback volume</span>
+            <output id="volumeValue" for="volumeSlider">80%</output></label
           ><input id="volumeSlider" name="volume" type="range" min="0" max="100" value="80" /><label
             class="switch-row"
             ><span
-              ><strong>Presence sounds</strong
-              ><small>A small cue when people arrive or start sharing.</small></span
+              ><strong data-i18n="settings.presence">Presence sounds</strong
+              ><small data-i18n="settings.presenceHelp"
+                >A small cue when people arrive or start sharing.</small
+              ></span
             ><input type="checkbox" id="sfxToggle" name="presenceSounds"
           /></label>
         </fieldset>
         <fieldset>
-          <legend>Appearance</legend>
+          <legend data-i18n="settings.appearance">Appearance</legend>
           <div class="appearance-options">
             <button type="button" data-theme-choice="light" aria-pressed="true">
-              <i class="ph ph-sun" aria-hidden="true"></i>Light</button
+              <i class="ph ph-sun" aria-hidden="true"></i
+              ><span data-i18n="settings.light">Light</span></button
             ><button type="button" data-theme-choice="dark" aria-pressed="false">
-              <i class="ph ph-moon" aria-hidden="true"></i>Dark
+              <i class="ph ph-moon" aria-hidden="true"></i
+              ><span data-i18n="settings.dark">Dark</span>
             </button>
+          </div>
+          <div class="settings-row language-row">
+            <label for="languageSelect" data-i18n="settings.language">Language</label
+            ><select id="languageSelect" name="language">
+              <option value="auto" data-i18n="lang.auto">Automatic</option>
+              <option value="en" lang="en">English</option>
+              <option value="pt-BR" lang="pt-BR">Português (Brasil)</option>
+              <option value="es" lang="es">Español</option>
+            </select>
           </div>
         </fieldset>
         <details class="advanced">
-          <summary>Connection & diagnostics</summary>
-          <label for="connMode">Connection mode</label
+          <summary data-i18n="settings.advanced">Connection & diagnostics</summary>
+          <label for="connMode" data-i18n="settings.connMode">Connection mode</label
           ><select id="connMode" name="connMode">
-            <option value="auto">Cloudflare · One upload</option>
-            <option value="p2p">Direct · Upload per viewer</option>
+            <option value="auto" data-i18n="settings.connCloud">Cloudflare · One upload</option>
+            <option value="p2p" data-i18n="settings.connDirect">Direct · Upload per viewer</option>
           </select>
           <p id="connModeNote" class="settings-help"></p>
-          <div class="budget-line">Estimated usage <span id="budget">Not available</span></div>
-          <label for="inviteLink">Invite link</label>
+          <div class="budget-line">
+            <span data-i18n="settings.usage">Estimated usage</span>
+            <span id="budget">Not available</span>
+          </div>
+          <label for="inviteLink" data-i18n="settings.inviteLink">Invite link</label>
           <div class="invite-line">
             <input id="inviteLink" name="inviteLink" readonly spellcheck="false" /><button
               id="copyBtnSettings"
               class="secondary"
               aria-label="Copy invite link"
+              data-i18n-attr="aria-label=room.copyInvite"
             >
               <i class="ph ph-copy" aria-hidden="true"></i>
             </button>
           </div>
           <button id="settingsLogBtn" class="text-link">
-            Open activity log <i class="ph ph-arrow-up-right" aria-hidden="true"></i>
+            <span data-i18n="log.open">Open activity log</span>
+            <i class="ph ph-arrow-up-right" aria-hidden="true"></i>
           </button>
         </details>
       </div>
     </dialog>
+    <dialog
+      id="saveRoomDialog"
+      class="settings-panel save-room-dialog"
+      aria-labelledby="saveRoomTitle"
+    >
+      <form id="saveRoomForm" method="dialog">
+        <header class="settings-head">
+          <div>
+            <p class="eyebrow" data-i18n="saveRoom.kicker">ONLY ON THIS DEVICE</p>
+            <h2 id="saveRoomTitle" data-i18n="saveRoom.title">Save this room</h2>
+          </div>
+          <button
+            id="saveRoomCloseBtn"
+            class="icon-btn"
+            type="button"
+            aria-label="Close"
+            data-i18n-attr="aria-label=common.close"
+          >
+            <i class="ph ph-x" aria-hidden="true"></i>
+          </button>
+        </header>
+        <div class="settings-scroll">
+          <label for="saveRoomName" data-i18n="saveRoom.name">Room name</label>
+          <input
+            id="saveRoomName"
+            name="roomName"
+            maxlength="48"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          />
+          <p class="settings-help" data-i18n="saveRoom.help">
+            The name is only for you. It’s stored in this browser and never sent to the room.
+          </p>
+          <p id="saveRoomError" class="field-error" role="alert"></p>
+          <div class="save-room-actions">
+            <button
+              id="saveRoomRemove"
+              class="text-link danger-link"
+              type="button"
+              hidden
+              data-i18n="saveRoom.remove"
+            >
+              Remove from your rooms
+            </button>
+            <button id="saveRoomCancel" class="secondary" type="button" data-i18n="common.cancel">
+              Cancel</button
+            ><button id="saveRoomSubmit" class="primary" type="submit" data-i18n="saveRoom.save">
+              Save room
+            </button>
+          </div>
+        </div>
+      </form>
+    </dialog>
     <section id="logPanel" class="log-panel" aria-labelledby="logTitle" hidden>
       <header>
-        <h2 id="logTitle">Activity log</h2>
-        <button id="logClose" class="icon-btn" aria-label="Close activity log">
+        <h2 id="logTitle" data-i18n="log.title">Activity log</h2>
+        <button
+          id="logClose"
+          class="icon-btn"
+          aria-label="Close activity log"
+          data-i18n-attr="aria-label=log.close"
+        >
           <i class="ph ph-x" aria-hidden="true"></i>
         </button>
       </header>
-      <p>Connection details for troubleshooting.</p>
+      <p data-i18n="log.description">Connection details for troubleshooting.</p>
       <div id="logBody" class="log-body" role="log" aria-live="off"></div>
     </section>
-    <aside class="site-notices" aria-label="Site notifications">
+    <aside
+      class="site-notices"
+      aria-label="Site notifications"
+      data-i18n-attr="aria-label=notices.label"
+    >
+      <section
+        id="desktopAppCard"
+        class="site-notice app-card"
+        aria-labelledby="desktopAppTitle"
+        hidden
+      >
+        <span class="app-card-icon" aria-hidden="true"><i class="ph ph-windows-logo"></i></span>
+        <div>
+          <strong id="desktopAppTitle" data-i18n="app.title">SimpleShare for Windows</strong>
+          <p data-i18n="app.text">
+            Share games and apps with native capture and app-only sound, and keep your rooms one
+            click away.
+          </p>
+          <div class="app-card-actions">
+            <a
+              id="desktopAppDownload"
+              class="primary"
+              href="https://github.com/gustartzofficial-dev/SimpleShare-Desktop/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+              ><i class="ph ph-download-simple" aria-hidden="true"></i
+              ><span data-i18n="app.download">Get the Windows app</span></a
+            ><button id="desktopAppLater" class="text-link" type="button" data-i18n="app.later">
+              Not now
+            </button>
+          </div>
+        </div>
+        <button
+          id="desktopAppClose"
+          class="icon-btn"
+          type="button"
+          aria-label="Dismiss"
+          data-i18n-attr="aria-label=app.dismiss"
+        >
+          <i class="ph ph-x" aria-hidden="true"></i>
+        </button>
+      </section>
       <section
         id="maintenanceNotice"
         class="site-notice maintenance-notice"
@@ -438,7 +734,7 @@
         hidden
       >
         <div>
-          <strong>Maintenance in progress</strong>
+          <strong data-i18n="notices.maintenance">Maintenance in progress</strong>
           <p id="maintenanceNoticeText"></p>
         </div>
         <button
@@ -446,13 +742,14 @@
           class="icon-btn"
           type="button"
           aria-label="Dismiss maintenance warning"
+          data-i18n-attr="aria-label=notices.dismissMaintenance"
         >
           <i class="ph ph-x" aria-hidden="true"></i>
         </button>
       </section>
       <section id="globalAnnouncement" class="site-notice" role="status" aria-live="polite" hidden>
         <div>
-          <strong>From the SimpleShare owner</strong>
+          <strong data-i18n="notices.owner">From the SimpleShare owner</strong>
           <p id="globalAnnouncementText"></p>
         </div>
         <button
@@ -460,6 +757,7 @@
           class="icon-btn"
           type="button"
           aria-label="Dismiss announcement"
+          data-i18n-attr="aria-label=notices.dismissAnnouncement"
         >
           <i class="ph ph-x" aria-hidden="true"></i>
         </button>
