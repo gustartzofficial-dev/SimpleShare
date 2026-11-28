@@ -53,12 +53,36 @@ function setLogVisible(on) {
 }
 
 const QUALITY = {
-  '720p30': { label: '720p 30fps', width: 1280, height: 720, fps: 30, bitrate: 2_500_000 },
-  '720p60': { label: '720p 60fps', width: 1280, height: 720, fps: 60, bitrate: 4_000_000 },
-  '1080p60': { label: '1080p 60fps', width: 1920, height: 1080, fps: 60, bitrate: 8_000_000 },
+  '720p30': {
+    label: '720p 30fps',
+    width: 1280,
+    height: 720,
+    fps: 30,
+    bitrate: 2_500_000,
+  },
+  '720p60': {
+    label: '720p 60fps',
+    width: 1280,
+    height: 720,
+    fps: 60,
+    bitrate: 4_000_000,
+  },
+  '1080p60': {
+    label: '1080p 60fps',
+    width: 1920,
+    height: 1080,
+    fps: 60,
+    bitrate: 8_000_000,
+  },
 };
 // Cameras are announced with the lightest room profile so usage estimates stay conservative.
-const CAMERA = { profile: '720p30', width: 1280, height: 720, fps: 30, bitrate: 1_500_000 };
+const CAMERA = {
+  profile: '720p30',
+  width: 1280,
+  height: 720,
+  fps: 30,
+  bitrate: 1_500_000,
+};
 const MAX_WATCHED = { screen: 3, camera: 4 };
 const streamKind = (ann) => (ann?.kind === 'camera' ? 'camera' : 'screen');
 const slotOf = (share) => (share?.kind === 'camera' ? 'camera' : 'share');
@@ -187,7 +211,10 @@ async function apiCall(path, { method = 'GET', body = null } = {}) {
     headers: {
       ...(body ? { 'content-type': 'application/json' } : {}),
       ...(state.participantId && !P2P.active
-        ? { 'x-participant-id': state.participantId, 'x-participant-token': state.token }
+        ? {
+            'x-participant-id': state.participantId,
+            'x-participant-token': state.token,
+          }
         : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -264,7 +291,10 @@ async function joinRoom() {
   try {
     sessionStorage.setItem(
       sessionKey(),
-      JSON.stringify({ participantId: state.participantId, token: state.token }),
+      JSON.stringify({
+        participantId: state.participantId,
+        token: state.token,
+      }),
     );
   } catch {}
   if (changed) {
@@ -980,7 +1010,11 @@ async function captureShare() {
     media = await navigator.mediaDevices.getDisplayMedia({
       video: true,
       audio: wantAudio
-        ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+        ? {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          }
         : false,
       systemAudio: 'exclude',
       windowAudio: wantAudio ? 'window' : 'exclude',
@@ -1259,7 +1293,9 @@ async function refreshCameraList() {
 let extraAudioPending = false;
 function updateShareAudioUi() {
   const supported =
-    window.isSecureContext && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+    window.isSecureContext &&
+    (typeof window.__simpleShareCapture?.getExtraAudio === 'function' ||
+      typeof navigator.mediaDevices?.getDisplayMedia === 'function');
   const mixer = state.share?.audioMixer;
   $('addExtraAudioBtn').disabled = !supported || !mixer || extraAudioPending || state.leaving;
   $('addExtraAudioBtn').textContent = extraAudioPending
@@ -1273,14 +1309,18 @@ function updateShareAudioUi() {
   $('extraAudioStatus').textContent = !supported
     ? t('audio.listenOnly')
     : mixer?.extraTrack
-      ? t('audio.added', { label: mixer.extraTrack.label || t('audio.tabOrApp') })
+      ? t('audio.added', {
+          label: /MediaStreamAudioDestination|WebAudio/i.test(mixer.extraTrack.label || '')
+            ? t('audio.tabOrApp')
+            : mixer.extraTrack.label || t('audio.tabOrApp'),
+        })
       : mixer
         ? t('audio.chooseAnother')
         : t('audio.startFirst');
   updateShareAudioToggle();
 }
-// The dock's Audio switch is the "include source audio" preference before sharing, and a live
-// mute for the outgoing screen audio while sharing.
+// The source checkbox inside the Audio panel is a saved capture preference before sharing
+// and a live mute while sharing. The dock button only opens the panel.
 // Kept in memory as well so the switch works when browser storage is unavailable.
 let shareAudioPreference = storage.get('simpleshare-share-audio') !== 'off';
 function updateShareAudioToggle() {
@@ -1300,12 +1340,11 @@ function updateShareAudioToggle() {
     : !mixer
       ? t('dock.audioUnavailable')
       : t(input.checked ? 'dock.audioLive' : 'dock.audioMuted');
-  toggle.title = title;
-  input.setAttribute('aria-label', title);
-  toggle.classList.toggle('on', input.checked);
-  toggle.classList.toggle('disabled', input.disabled);
-  const glyph = toggle.querySelector('i');
-  glyph.className = `ph ph-${input.checked ? 'waveform' : 'waveform-slash'}`;
+  $('sourceAudioHint').textContent = title;
+  input.setAttribute('aria-label', t('audio.includeSource'));
+  toggle.title = t('settings.audioSources');
+  toggle.setAttribute('aria-label', t('settings.audioSources'));
+  toggle.classList.toggle('on', Boolean(mixer?.extraTrack));
 }
 function changeShareAudio() {
   const input = $('withAudio');
@@ -1336,20 +1375,31 @@ async function addExtraAudio() {
   let capture;
   try {
     share.audioMixer.resume().catch(() => {});
-    capture = await navigator.mediaDevices.getDisplayMedia({
-      video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 5, max: 10 } },
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      systemAudio: 'exclude',
-      windowAudio: 'window',
-      selfBrowserSurface: 'exclude',
-      surfaceSwitching: 'exclude',
-    });
+    capture = await (window.__simpleShareCapture?.getExtraAudio?.() ||
+      navigator.mediaDevices.getDisplayMedia({
+        video: {
+          width: { ideal: 640 },
+          height: { ideal: 360 },
+          frameRate: { ideal: 5, max: 10 },
+        },
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+        systemAudio: 'exclude',
+        windowAudio: 'window',
+        selfBrowserSurface: 'exclude',
+        surfaceSwitching: 'exclude',
+      }));
     if (state.share !== share || state.leaving) {
       capture.getTracks().forEach((track) => track.stop());
       return;
     }
     if (capture.getVideoTracks()[0]?.getSettings().displaySurface === 'monitor')
-      throw Object.assign(new Error(t('audio.noWholeScreen')), { localized: true });
+      throw Object.assign(new Error(t('audio.noWholeScreen')), {
+        localized: true,
+      });
     share.audioMixer.setExtra(capture);
     updateShareAudioLevels();
     log('Additional tab/app audio mixed into the existing shared audio track');
@@ -1467,7 +1517,11 @@ async function publishShare(share) {
         if (!isCurrent(share)) return;
         stopOutgoing(share).catch(() => {});
         log(`video publish failed: ${err?.message || err}`, 'error');
-        toast(t('toast.publishFailed', { reason: String(err?.message || err).slice(0, 160) }));
+        toast(
+          t('toast.publishFailed', {
+            reason: String(err?.message || err).slice(0, 160),
+          }),
+        );
       },
     }),
   );
@@ -1691,7 +1745,13 @@ function updateSubscriptionAudio(ann, entry, tile) {
   }
   const tracks = initTracks();
   entry.audioSub = tracks
-    .pull(of({ trackName: ann.audioTrackName, sessionId: ann.sessionId, location: 'remote' }))
+    .pull(
+      of({
+        trackName: ann.audioTrackName,
+        sessionId: ann.sessionId,
+        location: 'remote',
+      }),
+    )
     .subscribe({
       next: (track) => {
         if (entry.disposed || entry.audioEpoch !== epoch) return;
@@ -1751,7 +1811,13 @@ async function subscribe(ann, { previous = null } = {}) {
   armReceiveTimeout(ann, entry, tile);
   entry.subs.push(
     tracks
-      .pull(of({ trackName: ann.videoTrackName, sessionId: ann.sessionId, location: 'remote' }))
+      .pull(
+        of({
+          trackName: ann.videoTrackName,
+          sessionId: ann.sessionId,
+          location: 'remote',
+        }),
+      )
       .subscribe({
         next: (track) => {
           if (entry.disposed) return;
@@ -1891,7 +1957,11 @@ function restoreLocalTile(share = state.share) {
       id: share.streamId,
       kind: share.kind === 'camera' ? 'camera' : 'screen',
       ownerId: state.participantId,
-      ownerName: tileLabel({ id: share.streamId, kind: share.kind, ownerId: state.participantId }),
+      ownerName: tileLabel({
+        id: share.streamId,
+        kind: share.kind,
+        ownerId: state.participantId,
+      }),
       profile: share.profile,
       audio: share.media.getAudioTracks().length > 0,
     },
@@ -2050,7 +2120,9 @@ function relabelTile(entry, ann = state.streams.get(entry.streamId)) {
     entry.card.setAttribute('aria-label', t('tile.ariaScreen', { name: t(entry.fixedLabel) }));
   } else
     entry.card.querySelector('.tile-name').textContent = idle
-      ? t(camera ? 'tile.cameraLive' : 'tile.isLive', { name: streamName(target) })
+      ? t(camera ? 'tile.cameraLive' : 'tile.isLive', {
+          name: streamName(target),
+        })
       : label;
   if (idle) {
     const name = streamName(target);
@@ -2936,7 +3008,7 @@ async function boot() {
   if (booting) return;
   booting = true;
   const params = new URLSearchParams(location.search);
-  log('SimpleShare frontend 6.3.0 loaded');
+  log('SimpleShare frontend 6.3.1 loaded');
   try {
     if (params.get('demo') === '1' && !params.has('room')) {
       previewRoom();
@@ -2989,7 +3061,9 @@ async function boot() {
     }
     let config;
     try {
-      const response = await fetch('/api/config', { signal: AbortSignal.timeout(8000) });
+      const response = await fetch('/api/config', {
+        signal: AbortSignal.timeout(8000),
+      });
       if (!response.ok) throw new Error('config');
       config = await response.json();
     } catch {
@@ -3006,7 +3080,9 @@ async function boot() {
     try {
       const health = await apiCall('/health');
       if (!health.realtimeConfigured)
-        throw Object.assign(new Error(t('error.noRealtime')), { localized: true });
+        throw Object.assign(new Error(t('error.noRealtime')), {
+          localized: true,
+        });
       state.cameraSupported =
         Array.isArray(health.streamKinds) && health.streamKinds.includes('camera');
       if (!state.cameraSupported)
@@ -3034,7 +3110,9 @@ async function boot() {
             : error.localized
               ? error.message
               : error.message
-                ? t('error.connectDetail', { detail: String(error.message).slice(0, 160) })
+                ? t('error.connectDetail', {
+                    detail: String(error.message).slice(0, 160),
+                  })
                 : t('error.connect'),
       );
     }
@@ -3147,6 +3225,17 @@ $('stopBtn').addEventListener('click', () =>
     })
     .catch((error) => log(error.message, 'warn')),
 );
+const audioSources = $('audioSourcesPanel');
+$('shareAudioToggle').addEventListener('click', () => {
+  updateShareAudioUi();
+  audioSources.showModal();
+  $('shareAudioToggle').setAttribute('aria-expanded', 'true');
+});
+$('audioSourcesClose').addEventListener('click', () => audioSources.close());
+audioSources.addEventListener('close', () => {
+  $('shareAudioToggle').setAttribute('aria-expanded', 'false');
+  $('shareAudioToggle').focus({ preventScroll: true });
+});
 const settings = $('settingsPanel');
 $('settingsBtn').addEventListener('click', () => settings.showModal());
 $('settingsCloseBtn').addEventListener('click', () => settings.close());

@@ -401,15 +401,16 @@
             ><button id="cameraBtn" class="dock-toggle" type="button" aria-pressed="false" disabled>
               <i class="ph ph-video-camera" aria-hidden="true"></i
               ><span class="dock-toggle-label" data-i18n="dock.camera">Camera</span></button
-            ><label id="shareAudioToggle" class="dock-toggle" for="withAudio"
-              ><input
-                type="checkbox"
-                id="withAudio"
-                name="withAudio"
-                class="dock-check"
-                checked
-              /><i class="ph ph-waveform" aria-hidden="true"></i
-              ><span class="dock-toggle-label" data-i18n="dock.audio">Audio</span></label
+            ><button
+              id="shareAudioToggle"
+              class="dock-toggle"
+              type="button"
+              aria-haspopup="dialog"
+              aria-controls="audioSourcesPanel"
+              aria-expanded="false"
+            >
+              <i class="ph ph-waveform" aria-hidden="true"></i
+              ><span class="dock-toggle-label" data-i18n="dock.audio">Audio</span></button
             ><button
               id="shareBtn"
               class="primary"
@@ -454,6 +455,67 @@
         </footer>
       </main>
     </div>
+    <dialog
+      id="audioSourcesPanel"
+      class="settings-panel audio-sources-panel"
+      aria-labelledby="audioSourcesTitle"
+    >
+      <header class="settings-head">
+        <div>
+          <p class="eyebrow" data-i18n="dock.audio">Audio</p>
+          <h2 id="audioSourcesTitle" data-i18n="settings.audioSources">Audio sources</h2>
+        </div>
+        <button
+          id="audioSourcesClose"
+          class="icon-btn"
+          type="button"
+          aria-label="Close audio sources"
+          data-i18n-attr="aria-label=audio.close"
+        >
+          <i class="ph ph-x" aria-hidden="true"></i>
+        </button>
+      </header>
+      <div class="settings-body">
+        <fieldset id="shareAudioSources">
+          <legend data-i18n="settings.audioSources">Audio sources</legend>
+          <label class="switch-row" for="withAudio"
+            ><span
+              ><strong data-i18n="audio.includeSource">Include source audio</strong
+              ><small id="sourceAudioHint"></small></span
+            ><input type="checkbox" id="withAudio" name="withAudio" checked
+          /></label>
+          <p class="settings-help" id="extraAudioStatus" role="status">
+            Start sharing to add another tab or app.
+          </p>
+          <div class="share-audio-actions">
+            <button id="addExtraAudioBtn" class="secondary" type="button" disabled>
+              Add audio source
+            </button>
+            <button
+              id="removeExtraAudioBtn"
+              class="text-link"
+              type="button"
+              hidden
+              data-i18n="settings.removeExtra"
+            >
+              Remove extra audio
+            </button>
+          </div>
+          <div id="shareAudioLevels" hidden>
+            <label for="primaryMixSlider"
+              ><span data-i18n="settings.screenAudio">Screen audio</span>
+              <output id="primaryMixValue" for="primaryMixSlider">100%</output></label
+            >
+            <input id="primaryMixSlider" type="range" min="0" max="100" value="100" />
+            <label for="extraMixSlider"
+              ><span data-i18n="settings.extraAudio">Extra audio</span>
+              <output id="extraMixValue" for="extraMixSlider">60%</output></label
+            >
+            <input id="extraMixSlider" type="range" min="0" max="100" value="60" />
+          </div>
+        </fieldset>
+      </div>
+    </dialog>
     <dialog id="settingsPanel" class="settings-panel" aria-labelledby="settingsTitle">
       <header class="settings-head">
         <div>
@@ -517,38 +579,7 @@
             button.
           </p>
         </fieldset>
-        <fieldset id="shareAudioSources">
-          <legend data-i18n="settings.audioSources">Audio sources</legend>
-          <p class="settings-help" id="extraAudioStatus" role="status">
-            Start sharing to add another tab or app.
-          </p>
-          <div class="share-audio-actions">
-            <button id="addExtraAudioBtn" class="secondary" type="button" disabled>
-              Add audio source
-            </button>
-            <button
-              id="removeExtraAudioBtn"
-              class="text-link"
-              type="button"
-              hidden
-              data-i18n="settings.removeExtra"
-            >
-              Remove extra audio
-            </button>
-          </div>
-          <div id="shareAudioLevels" hidden>
-            <label for="primaryMixSlider"
-              ><span data-i18n="settings.screenAudio">Screen audio</span>
-              <output id="primaryMixValue" for="primaryMixSlider">100%</output></label
-            >
-            <input id="primaryMixSlider" type="range" min="0" max="100" value="100" />
-            <label for="extraMixSlider"
-              ><span data-i18n="settings.extraAudio">Extra audio</span>
-              <output id="extraMixValue" for="extraMixSlider">60%</output></label
-            >
-            <input id="extraMixSlider" type="range" min="0" max="100" value="60" />
-          </div>
-        </fieldset>
+
         <fieldset>
           <legend data-i18n="settings.listening">Listening</legend>
           <label for="volumeSlider"

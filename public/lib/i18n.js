@@ -205,8 +205,10 @@ const en = {
   'settings.helpSharing': 'Stop sharing to change capture preferences.',
   'settings.helpUnsupported':
     'This browser can watch shared screens. To share your own, open this room on a supported desktop browser.',
+  'audio.includeSource': 'Include source audio',
+  'audio.close': 'Close audio sources',
   'settings.audioMoved':
-    'Use the Audio switch beside Share screen to include or mute your source audio.',
+    'Open Audio beside Share screen to add another audio source and adjust its mix.',
   'settings.camera': 'Camera',
   'settings.cameraSource': 'Camera source',
   'settings.cameraDefault': 'Default camera',
@@ -244,7 +246,7 @@ const en = {
   'audio.added': 'Added: {label}',
   'audio.tabOrApp': 'Tab or app audio',
   'audio.chooseAnother': 'Choose another tab or app and enable its audio. Only its sound is added.',
-  'audio.startFirst': 'Start sharing with the Audio switch on, then add another tab or app here.',
+  'audio.startFirst': 'Start sharing with source audio enabled, then add another tab or app here.',
   'audio.noWholeScreen':
     'Choose a specific tab or app for additional audio, rather than a whole screen.',
   'audio.noLiveAudio':
@@ -558,8 +560,10 @@ const ptBR = {
   'settings.helpSharing': 'Pare de compartilhar para mudar as preferências de captura.',
   'settings.helpUnsupported':
     'Este navegador pode assistir telas compartilhadas. Para compartilhar a sua, abra esta sala em um navegador de computador compatível.',
+  'audio.includeSource': 'Incluir áudio da fonte',
+  'audio.close': 'Fechar fontes de áudio',
   'settings.audioMoved':
-    'Use o botão Áudio ao lado de Compartilhar tela para incluir ou silenciar o áudio da fonte.',
+    'Abra Áudio ao lado de Compartilhar tela para adicionar outra fonte de áudio e ajustar a mistura.',
   'settings.camera': 'Câmera',
   'settings.cameraSource': 'Fonte da câmera',
   'settings.cameraDefault': 'Câmera padrão',
@@ -598,7 +602,7 @@ const ptBR = {
   'audio.tabOrApp': 'Áudio de aba ou app',
   'audio.chooseAnother': 'Escolha outra aba ou app e ative o áudio dela. Só o som é adicionado.',
   'audio.startFirst':
-    'Comece a compartilhar com o botão Áudio ligado e depois adicione outra aba ou app aqui.',
+    'Inicie o compartilhamento com áudio da fonte ativado e adicione outro aplicativo ou aba aqui.',
   'audio.noWholeScreen':
     'Escolha uma aba ou app específico para o áudio adicional, em vez da tela inteira.',
   'audio.noLiveAudio':
@@ -916,8 +920,10 @@ const es = {
   'settings.helpSharing': 'Deja de compartir para cambiar las preferencias de captura.',
   'settings.helpUnsupported':
     'Este navegador puede ver pantallas compartidas. Para compartir la tuya, abre esta sala en un navegador de computadora compatible.',
+  'audio.includeSource': 'Incluir audio de la fuente',
+  'audio.close': 'Cerrar fuentes de audio',
   'settings.audioMoved':
-    'Usa el botón Audio junto a Compartir pantalla para incluir o silenciar el audio de la fuente.',
+    'Abre Audio junto a Compartir pantalla para agregar otra fuente de audio y ajustar la mezcla.',
   'settings.camera': 'Cámara',
   'settings.cameraSource': 'Fuente de la cámara',
   'settings.cameraDefault': 'Cámara predeterminada',
@@ -956,7 +962,7 @@ const es = {
   'audio.tabOrApp': 'Audio de pestaña o app',
   'audio.chooseAnother': 'Elige otra pestaña o app y activa su audio. Solo se agrega su sonido.',
   'audio.startFirst':
-    'Empieza a compartir con el botón Audio encendido y luego agrega otra pestaña o app aquí.',
+    'Empieza a compartir con audio de la fuente activado y agrega otra app o pestaña aquí.',
   'audio.noWholeScreen':
     'Elige una pestaña o app específica para el audio adicional, en lugar de toda la pantalla.',
   'audio.noLiveAudio':
@@ -1079,9 +1085,12 @@ let storageRef = null;
 let preference = 'auto';
 let language = 'en';
 
-export function resolveLanguage(pref, candidates = globalThis.navigator?.languages || []) {
+export function resolveLanguage(
+  pref,
+  candidates = [...(globalThis.navigator?.languages || []), globalThis.navigator?.language],
+) {
   if (LANGUAGES.includes(pref)) return pref;
-  const list = [...candidates, globalThis.navigator?.language].filter(Boolean);
+  const list = candidates.filter(Boolean);
   for (const raw of list) {
     const tag = String(raw).toLowerCase();
     if (tag.startsWith('pt')) return 'pt-BR';

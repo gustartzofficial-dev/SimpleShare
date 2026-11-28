@@ -17,7 +17,7 @@ export default defineConfig({
     {
       name: 'webkit-phone',
       grepInvert: /@desktop/,
-      testMatch: ['**/mobile.spec.mjs', '**/refinements.spec.mjs'],
+      testMatch: ['**/mobile.spec.mjs', '**/refinements.spec.mjs', '**/audio-panel.spec.mjs'],
       use: { ...devices['iPhone 13'] },
     },
   ],

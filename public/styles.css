@@ -2681,3 +2681,35 @@ output {
     transition: none;
   }
 }
+
+/* Source controls live beside the room's Audio action. */
+.audio-sources-panel {
+  width: min(420px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  border-radius: 16px;
+}
+.audio-sources-panel .settings-body {
+  padding: 20px;
+}
+.audio-sources-panel fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.audio-sources-panel legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.audio-sources-panel .switch-row {
+  gap: 16px;
+}
+.audio-sources-panel .share-audio-actions {
+  flex-wrap: wrap;
+}
+.audio-sources-panel input[type='range'] {
+  width: 100%;
+}

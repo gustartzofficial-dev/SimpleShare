@@ -1,6 +1,6 @@
 # SimpleShare
 
-Version 6.3.0 adds camera sharing, an Audio switch in the room bar, saved and named rooms (kept on your device), English / Português (Brasil) / Español with automatic detection, a one-time Windows app card on the home page, and a security hardening pass across the Worker and the website. Deploy the Worker first, then the frontend. See UPLOAD.md and VALIDATION.md.
+Version 6.3.1 puts extra audio where it belongs: open **Audio** beside Share screen to add, replace or remove another app/tab and adjust the mix. The room also supports camera sharing, saved rooms and English / Português (Brasil) / Español. This update needs a frontend deployment only; the 6.3.0 Worker remains compatible. See UPLOAD.md and VALIDATION.md.
 
 A screen, a link, and your people. SimpleShare is a browser room for showing a game, an idea, or whatever is on your screen. Create a room, send the invite, and share. No account, install, chat, or voice call.
 
@@ -10,7 +10,7 @@ Version 6 rebuilds the interface around that original idea: a warm, distinctive 
 
 1. Choose **Create a room** and copy its invite.
 2. Send the link to your people. Anyone with the link can join.
-3. On a supported desktop browser, choose **Share screen** and select a tab, window, or display. The **Audio** switch beside it decides whether source audio is included, and mutes your outgoing audio while you share.
+3. On a supported desktop browser, choose **Share screen** and select a tab, window, or display. Open **Audio** beside it for additional audio sources, separate mix levels, and the source-audio preference.
 4. Choose **Camera** to share your webcam as its own picture, with or without a screen. No microphone is used.
 5. Viewers choose **Watch** on a shared screen or camera. Up to three remote screens and four cameras can be watched at once.
 6. Use **Stop sharing** to release capture immediately. **Leave room** removes your membership.
@@ -37,7 +37,7 @@ The interface is available in English, Português (Brasil) and Español. It foll
 - Individual SFU track closure without renegotiating surviving streams, including ordered partial-close retries.
 - Authenticated room snapshots and media/ICE routes, session ownership checks, bounded payloads and diagnostics, reconnect reservations, and a monthly estimated usage guard.
 - Owner-derived stream ids (one screen and one camera per person), validated session/track identifiers, constant-time token checks, name sanitizing, per-room join and WebSocket rate limits, and a Content-Security-Policy with anti-framing headers on the website.
-- Camera sharing as a separate picture, an Audio switch beside Share screen, saved and named rooms stored on the device, and English / Português (Brasil) / Español.
+- Camera sharing as a separate picture, an Audio sources button beside Share screen, saved and named rooms stored on the device, and English / Português (Brasil) / Español.
 - A password-protected owner console with a configurable billing day, manual counter reset, expiring top-right announcement popups, and a maintenance-warning toggle with editable text.
 
 ## Browser and phone support

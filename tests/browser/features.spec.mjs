@@ -159,7 +159,7 @@ test('camera announcements use the owner camera id and kind @desktop', async ({ 
   expect(announced.audioTrackName).toBe(null);
 });
 
-test('the dock audio switch is a preference before sharing and a live mute while sharing @desktop', async ({
+test('the Audio button opens source controls without muting the stream @desktop', async ({
   page,
 }) => {
   await page.addInitScript(fakeDevices);
@@ -181,24 +181,35 @@ test('the dock audio switch is a preference before sharing and a live mute while
   });
   await roomFixture(page);
   const toggle = page.locator('#withAudio');
-  await expect(toggle).toBeChecked();
   await page.locator('#shareAudioToggle').click();
+  await expect(page.locator('#audioSourcesPanel')).toBeVisible();
+  await expect(page.locator('#settingsPanel #shareAudioSources')).toHaveCount(0);
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
   await expect(toggle).not.toBeChecked();
   expect(await page.evaluate(() => localStorage.getItem('simpleshare-share-audio'))).toBe('off');
-  await page.locator('#shareAudioToggle').click();
+  await toggle.check();
   await expect(toggle).toBeChecked();
+  await page.locator('#audioSourcesClose').click();
+  await expect(page.locator('#shareAudioToggle')).toBeFocused();
   await page.locator('#shareBtn').click();
   await expect(page.locator('#stopBtn')).toBeVisible();
   expect(await page.evaluate(() => globalThis.__roomFixture.state.share.audioMixer.muted)).toBe(
     false,
   );
   await page.locator('#shareAudioToggle').click();
+  expect(await page.evaluate(() => globalThis.__roomFixture.state.share.audioMixer.muted)).toBe(
+    false,
+  );
+  await toggle.uncheck();
   await expect(toggle).not.toBeChecked();
   expect(await page.evaluate(() => globalThis.__roomFixture.state.share.audioMixer.muted)).toBe(
     true,
   );
   // The picture keeps going and the stored preference is unchanged by a live mute.
   expect(await page.evaluate(() => localStorage.getItem('simpleshare-share-audio'))).toBe('on');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#shareAudioToggle')).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#stopBtn')).toBeVisible();
 });
 

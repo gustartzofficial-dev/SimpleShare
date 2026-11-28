@@ -1,3 +1,11 @@
+## 6.3.1 — 2026-11-27
+
+- Audio beside Share screen now opens extra audio sources and mixing controls instead of immediately muting the outgoing audio.
+- Moved add/change/remove source and mix sliders out of Settings. Kept the source-audio preference inside the Audio panel.
+- Added the desktop audio-only picker integration, avoiding a second video capture for extra audio.
+- Fixed automatic-language fallback when a supplied browser language list has no supported language.
+- Checked keyboard dismissal, focus return and phone-sized layout.
+
 # Release notes
 
 ## 6.3.0 / Desktop 0.3.0 — 2026-11-23
