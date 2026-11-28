@@ -1,3 +1,10 @@
+## 6.3.2 — 2026-11-28
+
+- Wait for bounded ICE gathering before sending publisher offers and subscriber answers to the SFU.
+- Include late host, server-reflexive and relay candidates emitted by native adapters whose SDP snapshot does not refresh.
+- Preserve candidate MID placement, avoid duplicate candidates, abort closed connections and report empty gathering explicitly.
+- Fix deployed through the website; Desktop 0.4.0 and existing Worker/TURN settings remain compatible.
+
 ## 6.3.1 — 2026-11-27
 
 - Audio beside Share screen now opens extra audio sources and mixing controls instead of immediately muting the outgoing audio.

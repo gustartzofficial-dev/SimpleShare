@@ -1,5 +1,7 @@
 # SimpleShare
 
+Version 6.3.2 is a candidate-handling patch under investigation; the Linux live-SFU connection is still unresolved. It corrects SDP whose ICE candidates arrive after the first offer/answer. The frontend now waits for bounded candidate gathering and includes late STUN/TURN candidates in the SDP, including native Linux adapters that leave their description snapshot unchanged. Deploy the frontend and reload SimpleShare Desktop 0.4.0; this fix does not require a new installer, Worker deployment or TURN credentials.
+
 Version 6.3.1 puts extra audio where it belongs: open **Audio** beside Share screen to add, replace or remove another app/tab and adjust the mix. The room also supports camera sharing, saved rooms and English / Português (Brasil) / Español. This update needs a frontend deployment only; the 6.3.0 Worker remains compatible. See UPLOAD.md and VALIDATION.md.
 
 A screen, a link, and your people. SimpleShare is a browser room for showing a game, an idea, or whatever is on your screen. Create a room, send the invite, and share. No account, install, chat, or voice call.

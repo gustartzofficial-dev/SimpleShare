@@ -694,6 +694,10 @@ async function reportIceOutcome(pc) {
     pc.iceConnectionState === 'completed'
   )
     return;
+  if (pc.iceGatheringState !== 'complete' && pc.connectionState !== 'failed') {
+    log('ICE gathering is still in progress; network candidate diagnostics are pending', 'debug');
+    return;
+  }
   try {
     const stats = await pc.getStats();
     if (pc.connectionState === 'closed' || pc.iceConnectionState === 'closed') return;
@@ -3008,7 +3012,7 @@ async function boot() {
   if (booting) return;
   booting = true;
   const params = new URLSearchParams(location.search);
-  log('SimpleShare frontend 6.3.1 loaded');
+  log('SimpleShare frontend 6.3.2 loaded');
   try {
     if (params.get('demo') === '1' && !params.has('room')) {
       previewRoom();

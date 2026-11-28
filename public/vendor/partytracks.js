@@ -1,5 +1,6 @@
 /*! PartyTracks 0.0.56, Copyright 2024 Sunil Pai, ISC; see licenses/PartyTracks-ISC.txt. SimpleShare negotiation fixes. */
 import { requestMedia } from '../lib/media-request.js';
+import { completeLocalDescription } from '../lib/ice-gather.js';
 import {
   runSessionMutation,
   closeSessionTracks,
@@ -325,8 +326,9 @@ var PartyTracks = class {
           (tracks) =>
             this.#taskScheduler.schedule(() =>
               runSessionMutation(peerConnection, async () => {
-                const offer = await peerConnection.createOffer();
-                await peerConnection.setLocalDescription(offer);
+                const offer = await completeLocalDescription(
+                  peerConnection, await peerConnection.createOffer(),
+                );
                 const requestBody = {
                   sessionDescription: {
                     sdp: offer.sdp,
@@ -504,8 +506,9 @@ var PartyTracks = class {
                 await peerConnection.setRemoteDescription(
                   new RTCSessionDescription(newTrackResponse.sessionDescription),
                 );
-                const answer = await peerConnection.createAnswer();
-                await peerConnection.setLocalDescription(answer);
+                const answer = await completeLocalDescription(
+                  peerConnection, await peerConnection.createAnswer(),
+                );
                 const renegotiationResponse = await this.#fetchWithRecordedHistory(
                   `${this.#config.prefix}/sessions/${sessionId}/renegotiate?${this.#params}`,
                   {
@@ -513,7 +516,7 @@ var PartyTracks = class {
                     body: JSON.stringify({
                       sessionDescription: {
                         type: 'answer',
-                        sdp: peerConnection.currentLocalDescription?.sdp,
+                        sdp: answer.sdp,
                       },
                     }),
                   },
