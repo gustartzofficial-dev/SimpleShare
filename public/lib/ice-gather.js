@@ -24,14 +24,21 @@ export function includeIceCandidates(description, candidates, complete = false) 
   };
 }
 
-export async function completeLocalDescription(pc, description, timeout = 20000) {
+// Multi-homed hosts (several adapters/IPv6 addresses) can keep gathering open for
+// tens of seconds while dead paths time out; the SFU answer must not wait for them.
+const ROUTABLE = /\btyp (?:srflx|relay)\b/;
+export async function completeLocalDescription(pc, description, timeout = 5000, settle = 1500) {
   const candidates = [];
   let timer;
+  let settleTimer;
   let finish;
   const ready = new Promise((resolve) => { finish = resolve; });
   const candidate = (event) => {
-    if (event.candidate) candidates.push(event.candidate);
-    else finish();
+    if (!event.candidate) return finish();
+    candidates.push(event.candidate);
+    // A routable candidate proves the path; give siblings a short window, then send.
+    if (!settleTimer && ROUTABLE.test(event.candidate.candidate || ''))
+      settleTimer = setTimeout(finish, settle);
   };
   const changed = () => {
     if (pc.iceGatheringState === 'complete' || pc.connectionState === 'closed') finish();
@@ -54,6 +61,7 @@ export async function completeLocalDescription(pc, description, timeout = 20000)
     return result;
   } finally {
     clearTimeout(timer);
+    clearTimeout(settleTimer);
     pc.removeEventListener('icecandidate', candidate);
     pc.removeEventListener('icegatheringstatechange', changed);
     pc.removeEventListener('connectionstatechange', changed);
