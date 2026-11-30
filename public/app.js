@@ -847,6 +847,13 @@ function initTracks(role = 'receive') {
   if (engine.tracks) return engine.tracks;
   engine.tracks = new PartyTracks({
     prefix: `${state.apiBase}/partytracks`,
+    deferSessionCreation: role === 'publish',
+    onSessionAllocated: (sessionId, pc) => {
+      if (engine.mediaPc === pc) {
+        engine.sessionId = sessionId;
+        log('publish media session allocated after ICE preparation');
+      }
+    },
     requestTimeout: 12000,
     onSessionClosed: (sessionId) => {
       state.retiredSessions.add(sessionId);
@@ -860,7 +867,7 @@ function initTracks(role = 'receive') {
   });
   engine.tracksSessionSub = engine.tracks.session$.subscribe({
     next: ({ sessionId }) => {
-      if (engine.sessionId && engine.sessionId !== sessionId)
+      if (engine.sessionId && sessionId && engine.sessionId !== sessionId)
         log(
           `${role} media session rebuilt (${engine.sessionId.slice(0, 8)}… -> ${sessionId.slice(0, 8)}…)`,
           'warn',
@@ -3012,7 +3019,7 @@ async function boot() {
   if (booting) return;
   booting = true;
   const params = new URLSearchParams(location.search);
-  log('SimpleShare frontend 6.3.2 loaded');
+  log('SimpleShare frontend 6.3.3 loaded');
   try {
     if (params.get('demo') === '1' && !params.has('room')) {
       previewRoom();

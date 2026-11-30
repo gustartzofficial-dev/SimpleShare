@@ -1,3 +1,10 @@
+## 6.3.3 — 2026-11-30
+
+- Allocate publisher SFU sessions after ICE/SDP preparation, then submit the first publication promptly.
+- Reuse one allocation across simultaneous screen-video and shared-audio pushes.
+- Release a session if publishing is cancelled while its allocation request is still in flight.
+- Keep receiving-session behavior and the candidate hydration from 6.3.2.
+
 ## 6.3.2 — 2026-11-28
 
 - Wait for bounded ICE gathering before sending publisher offers and subscriber answers to the SFU.

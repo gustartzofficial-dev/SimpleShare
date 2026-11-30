@@ -1,6 +1,7 @@
 /*! PartyTracks 0.0.56, Copyright 2024 Sunil Pai, ISC; see licenses/PartyTracks-ISC.txt. SimpleShare negotiation fixes. */
 import { requestMedia } from '../lib/media-request.js';
 import { completeLocalDescription } from '../lib/ice-gather.js';
+import { mediaAllocation } from '../lib/media-allocation.js';
 import {
   runSessionMutation,
   closeSessionTracks,
@@ -264,6 +265,8 @@ var PartyTracks = class {
       params: this.#params,
       iceServers: this.#config.iceServers,
       onSessionClosed: this.#config.onSessionClosed,
+      deferSessionCreation: this.#config.deferSessionCreation,
+      onSessionAllocated: this.#config.onSessionAllocated,
       prefix: this.#config.prefix ?? '/partytracks',
     });
     this.peerConnection$ = this.session$.pipe(map(({ peerConnection }) => peerConnection));
@@ -314,7 +317,8 @@ var PartyTracks = class {
     });
     return response;
   }
-  #pushTrackInBulk(peerConnection, transceiver, sessionId, trackName) {
+  #pushTrackInBulk(peerConnection, transceiver, session, trackName) {
+    let sessionId;
     return new Observable((subscriber) => {
       logger.debug('📤 pushing track ', trackName);
       this.#pushTrackDispatcher
@@ -329,6 +333,7 @@ var PartyTracks = class {
                 const offer = await completeLocalDescription(
                   peerConnection, await peerConnection.createOffer(),
                 );
+                const allocatedId = await session.ensureSession();
                 const requestBody = {
                   sessionDescription: {
                     sdp: offer.sdp,
@@ -341,7 +346,7 @@ var PartyTracks = class {
                   })),
                 };
                 const response = await this.#fetchWithRecordedHistory(
-                  `${this.#config.prefix}/sessions/${sessionId}/tracks/new?${this.#params}`,
+                  `${this.#config.prefix}/sessions/${allocatedId}/tracks/new?${this.#params}`,
                   {
                     method: 'POST',
                     body: JSON.stringify(requestBody),
@@ -356,11 +361,12 @@ var PartyTracks = class {
                   );
                   await signalingStateIsStable(peerConnection);
                 }
-                return { tracks: response.tracks };
+                return { tracks: response.tracks, sessionId: allocatedId };
               }),
             ),
         )
-        .then(({ tracks }) => {
+        .then(({ tracks, sessionId: allocatedId }) => {
+          sessionId = allocatedId;
           const trackData = tracks.find((t) => t.mid === transceiver.mid);
           if (trackData) {
             activateSessionTrack(peerConnection, transceiver.mid);
@@ -435,8 +441,8 @@ var PartyTracks = class {
     );
     return combineLatest([
       transceiver$.pipe(
-        switchMap(({ session: { peerConnection, sessionId }, transceiver, stableId }) =>
-          this.#pushTrackInBulk(peerConnection, transceiver, sessionId, stableId),
+        switchMap(({ session, transceiver, stableId }) =>
+          this.#pushTrackInBulk(session.peerConnection, transceiver, session, stableId),
         ),
       ),
       transceiver$,
@@ -711,18 +717,16 @@ async function signalingStateIsStable(peerConnection) {
     });
 }
 function makePeerConnectionSessionCombo(options) {
+  const allocate = async () => {
+    const response = await options.fetch(`${options.prefix}/sessions/new?${options.params}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    const body = await response.json();
+    if (!body.sessionId) throw new Error('Media service returned no session ID');
+    return body.sessionId;
+  };
   return forkJoin({
-    sessionId: fromFetch(`${options.prefix}/sessions/new?${options.params}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}',
-      fetchImpl: options.fetch,
-      selector: (res) =>
-        res.json().then((body) => {
-          if (!body.sessionId) throw new Error('Media service returned no session ID');
-          return body.sessionId;
-        }),
-    }),
+    sessionId: options.deferSessionCreation ? of('') : defer(allocate),
     iceServers: options.iceServers
       ? of(options.iceServers)
       : fromFetch(`${options.prefix}/generate-ice-servers`, {
@@ -743,6 +747,10 @@ function makePeerConnectionSessionCombo(options) {
             iceServers,
             bundlePolicy: 'max-bundle',
           });
+          const session = mediaAllocation(peerConnection, {
+            initialId: sessionId, allocate,
+            onAllocated: options.onSessionAllocated, onClosed: options.onSessionClosed,
+          });
           const reconnect = (message) => {
             logger.log(`💥 ${message}`);
             subscriber.error(new Error(message));
@@ -751,7 +759,7 @@ function makePeerConnectionSessionCombo(options) {
             clearTimeout(iceTimeout);
             peerConnection.close();
             try {
-              options.onSessionClosed?.(sessionId);
+              session.dispose();
             } catch (error) {
               logger.warn('Media cleanup callback failed', error);
             }
@@ -785,10 +793,7 @@ function makePeerConnectionSessionCombo(options) {
               }, timeoutSeconds * 1e3);
             }
           });
-          subscriber.next({
-            peerConnection,
-            sessionId,
-          });
+          subscriber.next(session);
         }),
     ),
     retryWithBackoff({ backoffFactor: 1.1 }),

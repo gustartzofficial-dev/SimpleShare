@@ -1,6 +1,6 @@
 # SimpleShare
 
-Version 6.3.2 is a candidate-handling patch under investigation; the Linux live-SFU connection is still unresolved. It corrects SDP whose ICE candidates arrive after the first offer/answer. The frontend now waits for bounded candidate gathering and includes late STUN/TURN candidates in the SDP, including native Linux adapters that leave their description snapshot unchanged. Deploy the frontend and reload SimpleShare Desktop 0.4.0; this fix does not require a new installer, Worker deployment or TURN credentials.
+Version 6.3.3 corrects the publishing order: the publisher prepares its offer and gathers candidates before allocating the Cloudflare SFU session. This avoids leaving a newly allocated session idle during slow ICE setup, then receiving HTTP 410 when publishing begins. Video and audio share one allocation; receiving sessions keep their existing setup flow. This is a frontend-only hotfix. Desktop users reload the live website through the existing app; no installer, Worker deployment or TURN-key change is required. See UPLOAD.md and VALIDATION.md.
 
 Version 6.3.1 puts extra audio where it belongs: open **Audio** beside Share screen to add, replace or remove another app/tab and adjust the mix. The room also supports camera sharing, saved rooms and English / Português (Brasil) / Español. This update needs a frontend deployment only; the 6.3.0 Worker remains compatible. See UPLOAD.md and VALIDATION.md.
 
