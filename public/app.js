@@ -696,6 +696,16 @@ async function reportIceOutcome(pc) {
     return;
   if (pc.iceGatheringState !== 'complete' && pc.connectionState !== 'failed') {
     log('ICE gathering is still in progress; network candidate diagnostics are pending', 'debug');
+    // Run the diagnostics once gathering finishes instead of dropping them.
+    if (!pc.__ssIceReportPending) {
+      pc.__ssIceReportPending = true;
+      const retry = () => {
+        if (pc.iceGatheringState !== 'complete') return;
+        pc.removeEventListener('icegatheringstatechange', retry);
+        setTimeout(() => reportIceOutcome(pc), 3000);
+      };
+      pc.addEventListener('icegatheringstatechange', retry);
+    }
     return;
   }
   try {
@@ -1036,6 +1046,13 @@ async function captureShare() {
     if (err?.name === 'NotAllowedError') log('screen picker cancelled');
     else {
       log(`screen capture failed: ${err.message}`, 'error');
+      // WebKitGTK reports a missing PipeWire/portal capture device this way.
+      if (err?.name === 'OverconstrainedError' || /invalid constraint/i.test(err?.message || ''))
+        log(
+          `capture source unavailable (${err.name}${err.constraint ? ', ' + err.constraint : ''}): ` +
+            'the system screen-capture portal or PipeWire could not be reached',
+          'error',
+        );
       toast(t('toast.captureFailed'));
     }
     return;
@@ -1791,6 +1808,49 @@ function armReceiveTimeout(ann, entry, tile) {
     tile.note.classList.remove('hidden');
   }, 15000);
 }
+// A track can be attached before any media flows. When the picture is still
+// empty, report which stage stopped: transport, packets, decoding or display.
+function probeIncomingVideo(ann, tile, entry) {
+  clearTimeout(entry.videoProbe);
+  entry.videoProbe = setTimeout(async () => {
+    if (entry.disposed || state.subs.get(ann.id) !== entry) return;
+    if (tile.video.videoWidth > 0 && tile.video.readyState >= 2) return;
+    const pc = state.mediaPc;
+    if (!pc) return;
+    let inbound = null,
+      codec = '';
+    try {
+      const stats = await pc.getStats();
+      const codecs = new Map();
+      stats.forEach((r) => {
+        if (r.type === 'codec') codecs.set(r.id, r.mimeType);
+        if (r.type === 'inbound-rtp' && r.kind === 'video') {
+          if (!inbound || (r.bytesReceived || 0) > (inbound.bytesReceived || 0)) inbound = r;
+        }
+      });
+      codec = inbound?.mimeType || codecs.get(inbound?.codecId) || '';
+    } catch (err) {
+      log(`video probe: could not read stats: ${err.message}`, 'debug');
+    }
+    const received = inbound?.framesReceived ?? inbound?.packetsReceived ?? 0;
+    const decoded = inbound?.framesDecoded ?? 0;
+    log(
+      `video probe for ${ann.ownerName}: connection=${pc.connectionState}/${pc.iceConnectionState}, ` +
+        `codec=${codec || '?'}, received=${received}, decoded=${decoded}, ` +
+        `bytes=${inbound?.bytesReceived ?? 0}, element=${tile.video.videoWidth}x${tile.video.videoHeight} ` +
+        `ready=${tile.video.readyState}`,
+      'warn',
+    );
+    let verdict;
+    if (pc.connectionState !== 'connected')
+      verdict = 'the media connection never finished connecting (ICE/DTLS); no video can arrive';
+    else if (!received) verdict = 'connected, but no video packets are arriving';
+    else if (!decoded) verdict = `video packets arrive but this device is not decoding ${codec || 'them'}`;
+    else verdict = 'video is decoded but the page shows no picture (display/renderer issue)';
+    log(`video probe verdict: ${verdict}`, 'error');
+    if (pc.connectionState !== 'connected') reportIceOutcome(pc);
+  }, 10000);
+}
 async function subscribe(ann, { previous = null } = {}) {
   if (ann.p2p || P2P.active) return subscribeP2P(ann);
   log(`watching ${ann.ownerName}`);
@@ -1863,6 +1923,7 @@ async function subscribe(ann, { previous = null } = {}) {
             disposeSubscription(entry.previous);
             entry.previous = null;
             log('receiving video from ' + ann.ownerName);
+            probeIncomingVideo(ann, tile, entry);
           };
           if (entry.previous || (tile.video.srcObject && tile.video.readyState >= 2)) {
             entry.cancelPrepare?.();
