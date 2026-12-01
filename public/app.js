@@ -1,3 +1,4 @@
+import { describeLinuxRtc } from './lib/linux-rtc-fix.js';
 import { createStreamAudioPreferences, effectiveStreamAudio } from './lib/stream-audio.js';
 import { createAnnouncements } from './lib/announcements.js';
 import { createShareAudioMixer } from './lib/share-audio.js';
@@ -1848,6 +1849,8 @@ function probeIncomingVideo(ann, tile, entry) {
     else if (!decoded) verdict = `video packets arrive but this device is not decoding ${codec || 'them'}`;
     else verdict = 'video is decoded but the page shows no picture (display/renderer issue)';
     log(`video probe verdict: ${verdict}`, 'error');
+    const linux = describeLinuxRtc(pc);
+    if (linux) log(linux, 'warn');
     if (pc.connectionState !== 'connected') reportIceOutcome(pc);
   }, 10000);
 }
