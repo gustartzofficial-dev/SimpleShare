@@ -152,6 +152,10 @@ const state = {
   joining: new Set(),
   streamUpdates: new Map(),
   watching: new Set(),
+  // Watch intent for streams lost to a sharer reconnect (identity sweep),
+  // keyed by kind + owner name because both participant and stream ids
+  // change when the sharer rejoins under a new identity.
+  pendingRewatch: new Map(),
   tiles: new Map(),
   subAttempts: new Map(),
   budget: null,
@@ -1746,6 +1750,21 @@ async function addStreamInner(ann) {
     return;
   }
   const ready = ann.p2p ? true : Boolean(ann.sessionId && ann.videoTrackName);
+  // If this announcement is the same person/kind as a stream we were
+  // watching that vanished through a reconnect, resume watching it
+  // automatically instead of popping a fresh idle tile that needs a click.
+  let resumeFocus = false;
+  if (!state.watching.has(ann.id)) {
+    const key = `${streamKind(ann)}:${ann.ownerName || ''}`;
+    const pending = state.pendingRewatch.get(key);
+    if (pending && pending.previousId !== ann.id && pending.expiresAt > Date.now()) {
+      state.pendingRewatch.delete(key);
+      resumeFocus = pending.wasFocused;
+      state.watching.add(ann.id);
+      reportWatching();
+      log(`resuming ${ann.ownerName}'s ${streamKind(ann)} after their reconnect`, 'warn');
+    } else if (pending) state.pendingRewatch.delete(key);
+  }
   const existing = state.subs.get(ann.id);
   if (!state.watching.has(ann.id)) {
     if (existing) await teardownSubscription(ann.id, { keepTile: true });
@@ -1781,10 +1800,12 @@ async function addStreamInner(ann) {
   }
   if (!ready) {
     showIdleTile(ann, false);
+    if (resumeFocus) setFocus(ann.id);
     renderPeople();
     return;
   }
   await subscribe(ann);
+  if (resumeFocus) setFocus(ann.id);
   renderPeople();
 }
 function disposeSubscription(entry) {
@@ -2072,6 +2093,8 @@ async function dropStream(streamId, { silent = false, viaOwnerLeaving = false } 
       announceShare(own).catch((error) => log(error.message, 'warn'));
     return;
   }
+  const wasWatching = state.watching.has(streamId);
+  const wasFocused = state.focusedId === streamId;
   state.streams.delete(streamId);
   state.streamUpdates.delete(streamId);
   state.subAttempts.delete(streamId);
@@ -2082,6 +2105,27 @@ async function dropStream(streamId, { silent = false, viaOwnerLeaving = false } 
   if (!silent && ann && ann.ownerId !== state.participantId)
     log(`${ann.ownerName} stopped ${streamKind(ann) === 'camera' ? 'their camera' : 'sharing'}`);
   renderPeople();
+  // A stream lost because its owner was swept/left (or vanished from a
+  // snapshot) is usually the same share about to re-announce under a new
+  // identity. Remember the watch intent briefly so the replacement resumes
+  // on its own. An explicit stop (stream-remove) does not set this, so a
+  // deliberate restart still waits for a Watch click.
+  if (ann && wasWatching && (viaOwnerLeaving || silent) && ann.ownerId !== state.participantId) {
+    state.pendingRewatch.set(`${streamKind(ann)}:${ann.ownerName || ''}`, {
+      previousId: streamId,
+      wasFocused,
+      expiresAt: Date.now() + 180000,
+    });
+    const replacement = [...state.streams.values()].find(
+      (s) =>
+        s.id !== streamId &&
+        streamKind(s) === streamKind(ann) &&
+        s.ownerName === ann.ownerName &&
+        s.ownerId !== state.participantId,
+    );
+    if (replacement)
+      addStream(replacement).catch((err) => log(`auto-resume failed: ${err.message}`, 'warn'));
+  }
 }
 
 function restoreLocalTile(share = state.share) {
