@@ -91,6 +91,33 @@ const isCurrent = (share) => Boolean(share) && state[slotOf(share)] === share;
 const outgoing = () => [state.share, state.camera].filter(Boolean);
 const isOwnStreamId = (id) => outgoing().some((share) => share.streamId === id);
 
+// Stream ids are derived from the participant id, and a reconnect after the
+// room's disconnected-grace sweep assigns a NEW participant id. A share that
+// keeps its capture-time streamId then announces under the dead identity and
+// the Worker rejects every announcement with "Invalid stream." while local
+// capture keeps running -- watchers lose the stream, the sharer sees nothing
+// wrong. Re-derive the id from the current identity whenever it may have
+// changed, and move the local tile with it.
+const streamIdFor = (share) =>
+  `${state.participantId}-${share?.kind === 'camera' ? 'camera' : 'share'}`;
+function syncShareStreamId(share) {
+  if (!share || !state.participantId) return share?.streamId;
+  const next = streamIdFor(share);
+  if (share.streamId === next) return next;
+  const previous = share.streamId;
+  const wasFocused = state.focusedId === previous;
+  share.streamId = next;
+  share.announcedSessionId = null;
+  state.streams.delete(previous);
+  if (state.tiles.has(previous)) {
+    removeTile(previous);
+    restoreLocalTile(share);
+  }
+  if (wasFocused) state.focusedId = next;
+  log(`stream identity updated after reconnect (${previous} -> ${next})`, 'warn');
+  return next;
+}
+
 const state = {
   focusedId: null,
   tilePage: 0,
@@ -302,6 +329,9 @@ async function joinRoom() {
     state.retiredSessions.clear();
     state.appliedRev = 0;
     state.people = new Map((result.snapshot?.participants || []).map((p) => [p.id, p]));
+    // The old identity (and its stream ids) are gone server-side; adopt the
+    // new one before anything republishes or re-announces.
+    for (const share of outgoing()) syncShareStreamId(share);
   } else {
     await reconcileSnapshot(result.snapshot || {}, result.resumed ? 'rejoin' : 'join');
   }
@@ -610,7 +640,22 @@ async function applySnapshot(snapshot, reason = 'snapshot') {
     if (mediaChanged || announcementChanged || !state.tiles.has(ann.id)) await addStream(ann);
     else state.streams.set(ann.id, ann);
   }
-  for (const share of outgoing()) if (!state.tiles.has(share.streamId)) restoreLocalTile(share);
+  for (const share of outgoing()) {
+    syncShareStreamId(share);
+    if (!state.tiles.has(share.streamId)) restoreLocalTile(share);
+    // Self-heal: we announced this session successfully, but room state no
+    // longer lists our stream (swept or lost). Announce it again instead of
+    // staying invisible to watchers until the share is restarted.
+    if (
+      !state.leaving &&
+      share.videoMeta?.sessionId &&
+      share.announcedSessionId === share.videoMeta.sessionId &&
+      !incoming.has(share.streamId)
+    ) {
+      log('own stream missing from room state -- re-announcing', 'warn');
+      scheduleAnnounce(share);
+    }
+  }
   renderPeople();
   refreshVisibleNames();
   if (reason !== 'poll') log(`room state synchronized (${reason})`);
@@ -767,7 +812,10 @@ function watchMediaCalls() {
   window.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input?.url || '';
     if (!url.includes('/partytracks/')) return original(input, init);
-    if (url.includes('/generate-ice-servers')) {
+    {
+      // PartyTracks captures auth headers when its engine is created; after
+      // an identity change those go stale and media calls 401. Always send
+      // the current identity, not only for ICE-server generation.
       const headers = new Headers(init?.headers);
       headers.set('x-room', state.roomId);
       headers.set('x-participant-id', state.participantId);
@@ -782,7 +830,14 @@ function watchMediaCalls() {
         try {
           detail = (await response.clone().text()).slice(0, 200);
         } catch {}
-        log(`media call ${label} -> ${response.status} ${detail}`, 'error');
+        // Closing tracks of a session the room already swept is expected
+        // cleanup noise, not a failure.
+        const alreadyGone =
+          label.includes('/tracks/close') && [401, 410].includes(response.status);
+        log(
+          `media call ${label} -> ${response.status} ${detail}`,
+          alreadyGone ? 'warn' : 'error',
+        );
       } else {
         log(`media call ${label} -> ${response.status}`, 'debug');
         if (url.includes('/generate-ice-servers')) {
@@ -1468,7 +1523,10 @@ async function sendShareAnnouncement(share) {
   const currentAudio =
     share.audioMeta?.sessionId === share.videoMeta.sessionId ? share.audioMeta : null;
   const stream = {
-    id: share.streamId,
+    // Never announce under a capture-time identity; derive from the current
+    // participant id so a swept-and-rejoined share heals instead of looping
+    // on "Invalid stream." forever.
+    id: syncShareStreamId(share),
     kind: share.kind === 'camera' ? 'camera' : 'screen',
     sessionId: share.videoMeta.sessionId,
     videoTrackName: share.videoMeta.trackName,
@@ -1480,6 +1538,7 @@ async function sendShareAnnouncement(share) {
     method: 'POST',
     body: envelope({ stream }),
   });
+  share.announcedSessionId = stream.sessionId;
   if (!isCurrent(share) || state.leaving) return;
   flushRetiredSessions().catch(() => {});
   log(
